@@ -1,0 +1,113 @@
+// A library, not an application: no Spring Boot plugin, only its BOM, on the Boot line of the services.
+plugins {
+    `java-library`
+    jacoco
+    checkstyle
+    id("io.spring.dependency-management")
+    id("eudistack.publishing")
+}
+
+val libs = the<VersionCatalogsExtension>().named("libs")
+fun version(alias: String): String = libs.findVersion(alias).get().requiredVersion
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+    withSourcesJar()
+}
+
+dependencyManagement {
+    imports {
+        mavenBom("org.springframework.boot:spring-boot-dependencies:${version("spring-boot")}")
+    }
+    // The published POM carries the resolved versions (versionMapping), not an import of the Boot BOM: the
+    // modules do not impose a Boot line on the consuming service.
+    generatedPomCustomization {
+        enabled(false)
+    }
+}
+
+dependencies {
+    "testImplementation"("org.springframework.boot:spring-boot-starter-test")
+    "testImplementation"(libs.findLibrary("archunit-junit5").get())
+    "testRuntimeOnly"("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.withType<JavaCompile>().configureEach {
+    options.compilerArgs.add("-parameters")
+}
+
+checkstyle {
+    toolVersion = version("checkstyle")
+    configFile = rootProject.file("config/checkstyle/checkstyle.xml")
+    maxWarnings = 0
+}
+
+jacoco {
+    toolVersion = version("jacoco")
+}
+
+// Unit tests (*Test) run without Docker. Integration tests (*IT) need Testcontainers (PostgreSQL) and run in
+// their own task, which `check` also runs.
+tasks.named<Test>("test") {
+    useJUnitPlatform()
+    exclude("**/*IT.class")
+}
+
+val integrationTest = tasks.register<Test>("integrationTest") {
+    description = "Runs the Testcontainers integration tests (*IT)."
+    group = "verification"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform()
+    include("**/*IT.class")
+    shouldRunAfter(tasks.named("test"))
+}
+
+// Coverage counts both suites: the database adapters are only exercised by the integration tests.
+val coverageData = fileTree(layout.buildDirectory) {
+    include("jacoco/test.exec", "jacoco/integrationTest.exec")
+}
+
+tasks.named<JacocoReport>("jacocoTestReport") {
+    dependsOn(tasks.named("test"), integrationTest)
+    executionData.setFrom(coverageData)
+    reports {
+        xml.required = true
+        html.required = true
+    }
+}
+
+tasks.named<JacocoCoverageVerification>("jacocoTestCoverageVerification") {
+    dependsOn(tasks.named("jacocoTestReport"))
+    executionData.setFrom(coverageData)
+    violationRules {
+        rule {
+            limit {
+                minimum = "0.80".toBigDecimal()
+            }
+        }
+    }
+}
+
+tasks.named("check") {
+    dependsOn(integrationTest, tasks.named("jacocoTestCoverageVerification"))
+}
+
+publishing {
+    publications {
+        create<MavenPublication>("maven") {
+            from(components["java"])
+            // Dependencies are declared without versions (Boot BOM): publish the resolved ones.
+            versionMapping {
+                usage("java-api") {
+                    fromResolutionOf("runtimeClasspath")
+                }
+                usage("java-runtime") {
+                    fromResolutionResult()
+                }
+            }
+        }
+    }
+}

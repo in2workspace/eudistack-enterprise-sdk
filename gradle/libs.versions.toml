@@ -1,0 +1,12 @@
+[versions]
+# The line of the consuming services (3.5.x). The modules do not force another Boot line.
+spring-boot = "3.5.11"
+spring-dependency-management = "1.1.7"
+archunit = "1.4.1"
+checkstyle = "10.20.1"
+jacoco = "0.8.14"
+
+[libraries]
+spring-boot-dependencies = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
+spring-dependency-management-plugin = { module = "io.spring.gradle:dependency-management-plugin", version.ref = "spring-dependency-management" }
+archunit-junit5 = { module = "com.tngtech.archunit:archunit-junit5", version.ref = "archunit" }
