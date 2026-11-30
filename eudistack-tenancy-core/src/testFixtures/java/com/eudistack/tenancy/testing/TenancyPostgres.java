@@ -89,7 +89,10 @@ public final class TenancyPostgres {
         }
     }
 
-    /** Creates {@code role_tenant_<slug>} as the onboarding does, optionally granted to the pool user. */
+    /**
+     * Creates {@code role_tenant_<slug>} as the onboarding does, with {@code USAGE} on {@code public}, optionally
+     * granted to the pool user.
+     */
     public static void tenantRole(String slug, boolean grantedToPoolUser) {
         String role = "role_tenant_" + slug;
         superuser("""
@@ -99,9 +102,28 @@ public final class TenancyPostgres {
                   END IF;
                 END $$;
                 """.formatted(role));
+        superuser("GRANT USAGE ON SCHEMA public TO \"%s\"".formatted(role));
         if (grantedToPoolUser) {
             superuser("GRANT \"%s\" TO eudistack_app_user".formatted(role));
         }
+    }
+
+    /**
+     * Creates or drops {@code public.audit_outbox}, owned by the Flyway user as the platform cut-over leaves it, with
+     * the full DML for the pool user that runs the dispatcher. Like the private audit starter's table, its key is a
+     * UUID: there is no sequence, so {@code INSERT} is the only privilege a producer needs.
+     */
+    public static void auditOutbox(boolean exists) {
+        if (!exists) {
+            superuser("DROP TABLE IF EXISTS public.audit_outbox");
+            return;
+        }
+        superuser("""
+                CREATE TABLE IF NOT EXISTS public.audit_outbox (
+                    id UUID PRIMARY KEY, event_id UUID NOT NULL UNIQUE, payload JSONB NOT NULL);
+                ALTER TABLE public.audit_outbox OWNER TO eudistack_flyway_user;
+                GRANT SELECT, INSERT, UPDATE, DELETE ON public.audit_outbox TO eudistack_app_user;
+                """);
     }
 
     /**

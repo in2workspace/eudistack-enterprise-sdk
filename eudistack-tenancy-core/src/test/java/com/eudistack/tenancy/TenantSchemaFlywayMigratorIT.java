@@ -31,6 +31,7 @@ class TenantSchemaFlywayMigratorIT {
                 DROP SCHEMA IF EXISTS a_mig, c_mig, d_mig, e_mig, zz_mig, cgcom_adapter, foreign_owned CASCADE;
                 """);
         TenancyPostgres.registry(Map.of());
+        TenancyPostgres.auditOutbox(false);
     }
 
     // AC-09
@@ -169,6 +170,69 @@ class TenantSchemaFlywayMigratorIT {
         assertThat(isMember("role_tenant_e")).isFalse();
     }
 
+    // EC-16
+    @Test
+    void run_auditOutboxExists_grantsTheTenantRoleOnlyInsertOnIt() throws Exception {
+        // Arrange
+        TenancyPostgres.tenantRole("a", true);
+        TenancyPostgres.registry(Map.of("a", "active"));
+        TenancyPostgres.auditOutbox(true);
+        TenantSchemaFlywayMigrator migrator = migrator(multiTenant());
+
+        // Act
+        migrator.run(new DefaultApplicationArguments());
+        String afterFirst = outboxAcl();
+        migrator.run(new DefaultApplicationArguments());
+
+        // Assert
+        assertThat(outboxAcl()).isEqualTo(afterFirst).contains("role_tenant_a=a/eudistack_flyway_user");
+        try (Connection connection = TenancyPostgres.appConnection()) {
+            connection.setAutoCommit(false);
+            try (Statement statement = connection.createStatement()) {
+                statement.execute(TenantSessionSql.forTenant("a", "a_mig"));
+                assertThat(statement.executeUpdate("INSERT INTO public.audit_outbox (id, event_id, payload)"
+                        + " VALUES (gen_random_uuid(), gen_random_uuid(), '{}')"))
+                        .isEqualTo(1);
+                assertThatThrownBy(() -> statement.executeUpdate("DELETE FROM public.audit_outbox"))
+                        .isInstanceOf(SQLException.class)
+                        .satisfies(e -> assertThat(((SQLException) e).getSQLState()).isEqualTo("42501"));
+            }
+            connection.rollback();
+        }
+    }
+
+    // EC-16
+    @Test
+    void run_noAuditOutbox_migratesAndGrantsTheSchemaWithoutIt() throws Exception {
+        // Arrange
+        TenancyPostgres.tenantRole("a", true);
+        TenancyPostgres.registry(Map.of("a", "active"));
+
+        // Act
+        migrator(multiTenant()).run(new DefaultApplicationArguments());
+
+        // Assert
+        assertThat(String.join("\n", privileges("a_mig"))).contains("role_tenant_a=arwd/eudistack_flyway_user");
+        assertThat(single("SELECT to_regclass(?)::text", "public.audit_outbox")).isNull();
+    }
+
+    // EC-16: USAGE on public comes from the onboarding, never from the Flyway user
+    @Test
+    void run_any_doesNotGrantUsageOnPublic() throws Exception {
+        // Arrange
+        TenancyPostgres.tenantRole("a", true);
+        TenancyPostgres.registry(Map.of("a", "active"));
+        TenancyPostgres.auditOutbox(true);
+
+        // Act
+        migrator(multiTenant()).run(new DefaultApplicationArguments());
+
+        // Assert
+        assertThat(single("SELECT nspacl::text FROM pg_namespace WHERE nspname = ?", "public"))
+                .contains("role_tenant_a=U/")
+                .doesNotContain("role_tenant_a=U/eudistack_flyway_user");
+    }
+
     // ES-03: a GRANT that PostgreSQL rejects is not swallowed
     @Test
     void grantSchemaPrivileges_schemaOfAnotherOwner_throwsThePostgresError() throws Exception {
@@ -226,6 +290,10 @@ class TenantSchemaFlywayMigratorIT {
             }
         }
         return lines;
+    }
+
+    private static String outboxAcl() throws SQLException {
+        return single("SELECT relacl::text FROM pg_class WHERE oid = to_regclass(?)", "public.audit_outbox");
     }
 
     private static String schemaOwner(String schema) throws SQLException {
