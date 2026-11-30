@@ -29,8 +29,8 @@ import org.springframework.core.Ordered;
         afterName = "org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration")
 public class WebTenancyAutoConfiguration {
 
-    /** Default order of the filter: early, before Spring Security. */
-    public static final int DEFAULT_FILTER_ORDER = Ordered.HIGHEST_PRECEDENCE + 10;
+    /** Order of the filter (design 1.3, §5.2): before Spring Security, so the token and the log see the tenant. */
+    public static final int FILTER_ORDER = Ordered.HIGHEST_PRECEDENCE + 10;
 
     @Bean
     static BeanPostProcessor tenantAwareDataSourcePostProcessor(ObjectProvider<EudistackTenancyProperties> tenancy) {
@@ -68,8 +68,7 @@ public class WebTenancyAutoConfiguration {
                                                                       ActiveTenantRegistry registry) {
             FilterRegistrationBean<TenantDomainFilter> registration =
                     new FilterRegistrationBean<>(new TenantDomainFilter(tenancy, registry));
-            Integer order = tenancy.getFilterOrder();
-            registration.setOrder(order != null ? order : DEFAULT_FILTER_ORDER);
+            registration.setOrder(FILTER_ORDER);
             return registration;
         }
     }

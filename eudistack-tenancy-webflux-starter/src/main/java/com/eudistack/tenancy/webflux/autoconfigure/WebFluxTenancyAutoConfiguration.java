@@ -19,7 +19,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.core.Ordered;
 
 /**
  * WebFlux/R2DBC tenancy: every {@link ConnectionFactory} bean is wrapped in a {@link TenantAwareConnectionFactory},
@@ -29,9 +28,6 @@ import org.springframework.core.Ordered;
 @AutoConfiguration(after = TenancyCoreAutoConfiguration.class,
         afterName = "org.springframework.boot.autoconfigure.r2dbc.R2dbcAutoConfiguration")
 public class WebFluxTenancyAutoConfiguration {
-
-    /** Default order of the filter: early, before Spring Security ({@code -100}). */
-    public static final int DEFAULT_FILTER_ORDER = Ordered.HIGHEST_PRECEDENCE + 10;
 
     static {
         // With automatic context propagation (spring.reactor.context-propagation=auto) the MDC follows the context.
@@ -75,8 +71,7 @@ public class WebFluxTenancyAutoConfiguration {
         @ConditionalOnMissingBean
         TenantDomainWebFilter tenantDomainWebFilter(EudistackTenancyProperties tenancy,
                                                     ReactiveActiveTenantRegistry registry) {
-            Integer order = tenancy.getFilterOrder();
-            return new TenantDomainWebFilter(tenancy, registry, order != null ? order : DEFAULT_FILTER_ORDER);
+            return new TenantDomainWebFilter(tenancy, registry);
         }
     }
 }

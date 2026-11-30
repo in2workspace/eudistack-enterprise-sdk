@@ -12,6 +12,7 @@ import com.eudistack.tenancy.EudistackTenancyProperties;
 import com.eudistack.tenancy.TenantContextKeys;
 import com.eudistack.tenancy.TenantRequestSupport;
 import com.eudistack.tenancy.TenantResolution;
+import com.eudistack.tenancy.TenantResolver;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,9 +20,11 @@ import org.slf4j.MDC;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Resolves the tenant of a request once and publishes it for the rest of the chain: in {@link TenantContext}, in the
- * MDC and in the request attribute {@link #TENANT_ATTRIBUTE}, all under {@code tenantDomain}. How the tenant is read
- * is {@link TenantResolution} (EUD-378, assumption S-2). Operational endpoints are not filtered.
+ * Resolves the tenant of a request once, with {@link TenantResolver}, and publishes it for the rest of the chain: in
+ * {@link TenantContext}, in the MDC and in the request attribute {@link #TENANT_ATTRIBUTE}, all under
+ * {@code tenantDomain}. A missing or malformed tenant is answered with 400, an unknown or inactive one with 404, and
+ * an unreadable registry with 503, always with a fixed problem document. Paths of
+ * {@code eudistack.tenancy.exclude-paths} are not filtered.
  */
 public class TenantDomainFilter extends OncePerRequestFilter {
 
@@ -31,17 +34,17 @@ public class TenantDomainFilter extends OncePerRequestFilter {
     private static final Logger LOG = LoggerFactory.getLogger(TenantDomainFilter.class);
 
     private final EudistackTenancyProperties tenancy;
-    private final ActiveTenantRegistry registry;
+    private final TenantResolver resolver;
 
     public TenantDomainFilter(EudistackTenancyProperties tenancy, ActiveTenantRegistry registry) {
         this.tenancy = tenancy;
-        this.registry = registry;
+        this.resolver = new TenantResolver(registry::isActive);
     }
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getRequestURI().substring(request.getContextPath().length());
-        return TenantRequestSupport.isOperationalPath(path);
+        return TenantRequestSupport.isExcluded(path, tenancy.getExcludePaths());
     }
 
     @Override
@@ -49,18 +52,18 @@ public class TenantDomainFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         TenantResolution resolution;
         try {
-            resolution = TenantResolution.resolve(tenancy, request.getHeader(TenantRequestSupport.HEADER),
-                    request.getServerName(), registry::isActive);
+            resolution = resolver.resolve(tenancy, request.getHeader(TenantRequestSupport.HEADER),
+                    request.getServerName());
         } catch (RuntimeException e) {
             LOG.error("The tenant registry cannot be read", e);
             problem(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, TenantRequestSupport.UNAVAILABLE_BODY);
             return;
         }
-        switch (resolution.kind()) {
-            case NOT_FOUND -> problem(response, HttpServletResponse.SC_NOT_FOUND, TenantRequestSupport.NOT_FOUND_BODY);
-            case NONE -> chain.doFilter(request, response);
-            case TENANT -> withTenant(resolution.tenant(), request, response, chain);
-            default -> throw new IllegalStateException("Unknown resolution " + resolution.kind());
+        switch (resolution.status()) {
+            case TenantResolution.OK -> withTenant(resolution.slug(), request, response, chain);
+            case TenantResolution.NOT_FOUND ->
+                    problem(response, HttpServletResponse.SC_NOT_FOUND, TenantRequestSupport.NOT_FOUND_BODY);
+            default -> problem(response, HttpServletResponse.SC_BAD_REQUEST, TenantRequestSupport.BAD_REQUEST_BODY);
         }
     }
 

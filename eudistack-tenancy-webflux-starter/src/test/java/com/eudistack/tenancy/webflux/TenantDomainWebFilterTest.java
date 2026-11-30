@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.MDC;
+import org.springframework.core.Ordered;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
@@ -28,7 +29,7 @@ class TenantDomainWebFilterTest {
     private final AtomicInteger registryReads = new AtomicInteger();
     private final ReactiveActiveTenantRegistry registry = () -> {
         registryReads.incrementAndGet();
-        return Mono.just(Set.of("acme", "sandbox"));
+        return Mono.just(Set.of("acme", "sandbox", "cgcom"));
     };
 
     @BeforeAll
@@ -60,7 +61,7 @@ class TenantDomainWebFilterTest {
 
     // EC-09
     @Test
-    void filter_noHeader_usesTheHost() {
+    void filter_noHeader_usesTheHostSubdomain() {
         MockServerWebExchange exchange = exchange(MockServerHttpRequest.get("http://sandbox.eudistack.net/api/x"));
         Seen seen = new Seen();
 
@@ -70,23 +71,26 @@ class TenantDomainWebFilterTest {
     }
 
     // EC-11
-    @Test
-    void filter_noTenant_continuesWithoutTenant() {
-        MockServerWebExchange exchange = exchange(MockServerHttpRequest.get("http://localhost/api/credentials"));
+    @ParameterizedTest
+    @ValueSource(strings = {"localhost", "eudistack.net", "10.0.0.1"})
+    void filter_noTenantOnABusinessPath_returns400(String host) {
+        MockServerWebExchange exchange = exchange(MockServerHttpRequest.get("http://" + host + "/api/credentials"));
         Seen seen = new Seen();
 
         filter(multiTenant()).filter(exchange, seen.chain()).block();
 
-        assertThat(seen.called.get()).isTrue();
-        assertThat(seen.context.get()).isEmpty();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(exchange.getResponse().getHeaders().getContentType()).hasToString("application/problem+json");
+        assertThat(exchange.getResponse().getBodyAsString().block()).contains("\"status\":400");
+        assertThat(seen.called.get()).isFalse();
         assertThat(registryReads).hasValue(0);
-        assertThat(exchange.getResponse().getStatusCode()).isNull();
     }
 
     // EC-12
     @ParameterizedTest
-    @ValueSource(strings = {"/health", "/health/readiness", "/info", "/prometheus"})
-    void filter_operationalPath_continuesWithoutRegistry(String path) {
+    @ValueSource(strings = {"/health", "/health/readiness", "/info", "/prometheus", "/actuator/health",
+        "/.well-known/openid-configuration"})
+    void filter_excludedPath_continuesWithoutTenantNorRegistry(String path) {
         MockServerWebExchange exchange = exchange(MockServerHttpRequest.get("http://localhost" + path)
                 .header("X-Tenant", "does-not-exist"));
         Seen seen = new Seen();
@@ -94,23 +98,54 @@ class TenantDomainWebFilterTest {
         filter(multiTenant()).filter(exchange, seen.chain()).block();
 
         assertThat(seen.called.get()).isTrue();
+        assertThat(seen.context.get()).isEmpty();
         assertThat(registryReads).hasValue(0);
     }
 
     // ES-06
     @ParameterizedTest
-    @ValueSource(strings = {"unknown", "<script>alert(1)</script>", "acme\",\"status\":200"})
-    void filter_malformedOrInactiveTenant_returns404WithoutEcho(String header) {
+    @ValueSource(strings = {"<script>alert(1)</script>", "acme\",\"status\":200", "1acme"})
+    void filter_malformedTenant_returns400WithoutEcho(String header) {
         MockServerWebExchange exchange = exchange(MockServerHttpRequest.get("http://localhost/api/credentials")
                 .header("X-Tenant", header));
         Seen seen = new Seen();
 
         filter(multiTenant()).filter(exchange, seen.chain()).block();
 
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(exchange.getResponse().getBodyAsString().block()).contains("\"status\":400").doesNotContain(header);
+        assertThat(seen.called.get()).isFalse();
+        assertThat(registryReads).hasValue(0);
+    }
+
+    // ES-07
+    @Test
+    void filter_unknownOrInactiveTenant_returns404WithoutEcho() {
+        MockServerWebExchange exchange = exchange(MockServerHttpRequest.get("http://localhost/api/credentials")
+                .header("X-Tenant", "unknown-tenant"));
+        Seen seen = new Seen();
+
+        filter(multiTenant()).filter(exchange, seen.chain()).block();
+
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
         assertThat(exchange.getResponse().getHeaders().getContentType()).hasToString("application/problem+json");
-        assertThat(exchange.getResponse().getBodyAsString().block()).contains("\"status\":404").doesNotContain(header);
+        assertThat(exchange.getResponse().getBodyAsString().block())
+                .contains("\"status\":404").doesNotContain("unknown-tenant");
         assertThat(seen.called.get()).isFalse();
+    }
+
+    @Test
+    void filter_validateRegistryOff_writesAWellFormedTenantWithoutTheRegistry() {
+        EudistackTenancyProperties tenancy = multiTenant();
+        tenancy.setValidateRegistry(false);
+        MockServerWebExchange exchange = exchange(MockServerHttpRequest.get("http://localhost/api/credentials")
+                .header("X-Tenant", "unknown-tenant"));
+        Seen seen = new Seen();
+
+        filter(tenancy).filter(exchange, seen.chain()).block();
+
+        assertThat(seen.context.get()).isEqualTo("unknown-tenant");
+        assertThat(registryReads).hasValue(0);
     }
 
     @Test
@@ -120,7 +155,7 @@ class TenantDomainWebFilterTest {
         Seen seen = new Seen();
         ReactiveActiveTenantRegistry down = () -> Mono.error(new IllegalStateException("down"));
 
-        new TenantDomainWebFilter(multiTenant(), down, 0).filter(exchange, seen.chain()).block();
+        new TenantDomainWebFilter(multiTenant(), down).filter(exchange, seen.chain()).block();
 
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
         assertThat(exchange.getResponse().getBodyAsString().block()).contains("\"status\":503");
@@ -139,7 +174,7 @@ class TenantDomainWebFilterTest {
     }
 
     @Test
-    void filter_singleTenant_writesFixedTenant() {
+    void filter_singleTenant_writesTheFixedTenantAfterValidatingIt() {
         EudistackTenancyProperties tenancy = new EudistackTenancyProperties();
         tenancy.setFixedTenant("cgcom");
         tenancy.setSchemaOverride("cgcom_adapter");
@@ -147,19 +182,19 @@ class TenantDomainWebFilterTest {
                 .header("X-Tenant", "acme"));
         Seen seen = new Seen();
 
-        new TenantDomainWebFilter(tenancy, registry, 0).filter(exchange, seen.chain()).block();
+        new TenantDomainWebFilter(tenancy, registry).filter(exchange, seen.chain()).block();
 
         assertThat(seen.context.get()).isEqualTo("cgcom");
-        assertThat(registryReads).hasValue(0);
+        assertThat(registryReads).hasValue(1);
     }
 
     @Test
-    void getOrder_configuredOrder_returnsIt() {
-        assertThat(new TenantDomainWebFilter(multiTenant(), registry, -200).getOrder()).isEqualTo(-200);
+    void getOrder_always_runsBeforeSpringSecurity() {
+        assertThat(filter(multiTenant()).getOrder()).isEqualTo(Ordered.HIGHEST_PRECEDENCE + 10).isLessThan(-100);
     }
 
     private TenantDomainWebFilter filter(EudistackTenancyProperties tenancy) {
-        return new TenantDomainWebFilter(tenancy, registry, 0);
+        return new TenantDomainWebFilter(tenancy, registry);
     }
 
     private static MockServerWebExchange exchange(MockServerHttpRequest.BaseBuilder<?> request) {

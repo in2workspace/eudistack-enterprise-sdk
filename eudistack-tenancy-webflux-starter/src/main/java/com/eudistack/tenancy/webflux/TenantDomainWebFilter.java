@@ -2,14 +2,12 @@ package com.eudistack.tenancy.webflux;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Optional;
-import java.util.Set;
-import java.util.function.Predicate;
 
 import com.eudistack.tenancy.EudistackTenancyProperties;
 import com.eudistack.tenancy.TenantContextKeys;
 import com.eudistack.tenancy.TenantRequestSupport;
 import com.eudistack.tenancy.TenantResolution;
-import com.eudistack.tenancy.TenantSlug;
+import com.eudistack.tenancy.TenantResolver;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,41 +23,53 @@ import org.springframework.web.server.WebFilterChain;
 import reactor.core.publisher.Mono;
 
 /**
- * Resolves the tenant of a request once and writes it in the Reactor Context under {@link TenantContextKeys#TENANT}
- * for the rest of the chain, and in the exchange attribute of the same name. The MDC follows the Reactor Context
- * through the {@code tenantDomain} accessor that the auto-configuration registers. How the tenant is read is
- * {@link TenantResolution} (EUD-378, assumption S-2). Operational endpoints are not filtered.
+ * Resolves the tenant of a request once, with {@link TenantResolver}, and writes it in the Reactor Context under
+ * {@link TenantContextKeys#TENANT} for the rest of the chain, and in the exchange attribute of the same name. The MDC
+ * follows the Reactor Context through the {@code tenantDomain} accessor that the auto-configuration registers. A
+ * missing or malformed tenant is answered with 400, an unknown or inactive one with 404, and an unreadable registry
+ * with 503, always with a fixed problem document. Paths of {@code eudistack.tenancy.exclude-paths} are not filtered.
  */
 public class TenantDomainWebFilter implements WebFilter, Ordered {
 
+    /** Order of the filter (design 1.3, §5.2): before Spring Security ({@code -100}). */
+    public static final int ORDER = Ordered.HIGHEST_PRECEDENCE + 10;
+
     private static final Logger LOG = LoggerFactory.getLogger(TenantDomainWebFilter.class);
+
+    /** The rule without the registry: it decides 400 before the registry is read. */
+    private static final TenantResolver FORMAT_ONLY = new TenantResolver(slug -> true);
 
     private final EudistackTenancyProperties tenancy;
     private final ReactiveActiveTenantRegistry registry;
-    private final int order;
 
-    public TenantDomainWebFilter(EudistackTenancyProperties tenancy, ReactiveActiveTenantRegistry registry, int order) {
+    public TenantDomainWebFilter(EudistackTenancyProperties tenancy, ReactiveActiveTenantRegistry registry) {
         this.tenancy = tenancy;
         this.registry = registry;
-        this.order = order;
     }
 
     @Override
     public int getOrder() {
-        return order;
+        return ORDER;
     }
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         ServerHttpRequest request = exchange.getRequest();
-        if (TenantRequestSupport.isOperationalPath(request.getPath().pathWithinApplication().value())) {
+        if (TenantRequestSupport.isExcluded(request.getPath().pathWithinApplication().value(),
+                tenancy.getExcludePaths())) {
             return chain.filter(exchange);
         }
         String header = request.getHeaders().getFirst(TenantRequestSupport.HEADER);
         String host = request.getURI().getHost();
 
-        return activeTenants(header, host)
-                .map(active -> Optional.of(TenantResolution.resolve(tenancy, header, host, active)))
+        // The same rule as the Servlet filter: a missing or malformed tenant is a 400 whatever the registry says,
+        // and the registry, read reactively, only validates a well-formed slug.
+        TenantResolution format = FORMAT_ONLY.resolve(tenancy, header, host);
+        if (!format.isResolved() || !tenancy.isValidateRegistry()) {
+            return apply(format, exchange, chain);
+        }
+        return registry.activeTenants()
+                .map(active -> Optional.of(new TenantResolver(active::contains).resolve(tenancy, header, host)))
                 .onErrorResume(error -> {
                     LOG.error("The tenant registry cannot be read", error);
                     return Mono.just(Optional.empty());
@@ -70,26 +80,16 @@ public class TenantDomainWebFilter implements WebFilter, Ordered {
                                 TenantRequestSupport.UNAVAILABLE_BODY)));
     }
 
-    /** The registry is read only when there is a candidate tenant to validate. */
-    private Mono<Predicate<String>> activeTenants(String header, String host) {
-        boolean candidate = !tenancy.isSingleTenant()
-                && (TenantRequestSupport.normalise(header).isPresent()
-                || TenantRequestSupport.hostLabel(host).filter(TenantSlug::isValid).isPresent());
-        if (!candidate) {
-            return Mono.just(slug -> false);
-        }
-        return registry.activeTenants().map(slugs -> (Set<String>) slugs).map(slugs -> slugs::contains);
-    }
-
     private Mono<Void> apply(TenantResolution resolution, ServerWebExchange exchange, WebFilterChain chain) {
-        return switch (resolution.kind()) {
-            case NOT_FOUND -> problem(exchange.getResponse(), HttpStatus.NOT_FOUND, TenantRequestSupport.NOT_FOUND_BODY);
-            case NONE -> chain.filter(exchange);
-            case TENANT -> {
-                String tenant = resolution.tenant();
+        return switch (resolution.status()) {
+            case TenantResolution.OK -> {
+                String tenant = resolution.slug();
                 exchange.getAttributes().put(TenantContextKeys.TENANT, tenant);
                 yield chain.filter(exchange).contextWrite(context -> context.put(TenantContextKeys.TENANT, tenant));
             }
+            case TenantResolution.NOT_FOUND ->
+                    problem(exchange.getResponse(), HttpStatus.NOT_FOUND, TenantRequestSupport.NOT_FOUND_BODY);
+            default -> problem(exchange.getResponse(), HttpStatus.BAD_REQUEST, TenantRequestSupport.BAD_REQUEST_BODY);
         };
     }
 

@@ -28,18 +28,25 @@ class WebFluxTenancyAutoConfigurationTest {
                             .isInstanceOf(TenantAwareConnectionFactory.class);
                     assertThat(context).hasSingleBean(ReactiveActiveTenantRegistry.class);
                     assertThat(context.getBean(TenantDomainWebFilter.class).getOrder())
-                            .isEqualTo(WebFluxTenancyAutoConfiguration.DEFAULT_FILTER_ORDER);
+                            .isEqualTo(TenantDomainWebFilter.ORDER);
                 });
     }
 
     @Test
-    void autoConfiguration_filterOrderProperty_setsTheOrder() {
+    void autoConfiguration_filterProperties_reachTheFilter() {
         new ReactiveWebApplicationContextRunner()
                 .withConfiguration(CONFIGURATIONS)
                 .withBean("connectionFactory", ConnectionFactory.class, () -> mock(ConnectionFactory.class))
                 .withPropertyValues("eudistack.tenancy.schema-suffix=_business_wallet",
-                        "eudistack.tenancy.filter-order=-200")
-                .run(context -> assertThat(context.getBean(TenantDomainWebFilter.class).getOrder()).isEqualTo(-200));
+                        "eudistack.tenancy.validate-registry=false", "eudistack.tenancy.exclude-paths=/public/**")
+                .run(context -> {
+                    com.eudistack.tenancy.EudistackTenancyProperties tenancy =
+                            context.getBean(com.eudistack.tenancy.EudistackTenancyProperties.class);
+                    assertThat(tenancy.isValidateRegistry()).isFalse();
+                    assertThat(tenancy.getExcludePaths()).containsExactly("/public/**");
+                    assertThat(context.getBean(TenantDomainWebFilter.class).getOrder())
+                            .isEqualTo(org.springframework.core.Ordered.HIGHEST_PRECEDENCE + 10);
+                });
     }
 
     @Test

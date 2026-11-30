@@ -83,12 +83,25 @@ class EudistackTenancyPropertiesTest {
     }
 
     @Test
-    void filterOrder_set_isKept() {
+    void filterProperties_default_validateTheRegistryAndExcludeTheOperationalPaths() {
         EudistackTenancyProperties properties = multiTenant("_issuer");
-        properties.setFilterOrder(-200);
 
-        assertThat(properties.getFilterOrder()).isEqualTo(-200);
+        assertThat(properties.isValidateRegistry()).isTrue();
+        assertThat(properties.getExcludePaths())
+                .containsExactly("/health/**", "/info", "/prometheus", "/actuator/**", "/.well-known/**");
         assertThat(properties.getSchemaSuffix()).isEqualTo("_issuer");
+    }
+
+    @Test
+    void filterProperties_set_areKept() {
+        EudistackTenancyProperties properties = multiTenant("_issuer");
+        properties.setValidateRegistry(false);
+        properties.setExcludePaths(java.util.List.of("/public/**"));
+
+        assertThat(properties.isValidateRegistry()).isFalse();
+        assertThat(properties.getExcludePaths()).containsExactly("/public/**");
+        properties.setExcludePaths(null);
+        assertThat(properties.getExcludePaths()).isEmpty();
     }
 
     static EudistackTenancyProperties multiTenant(String suffix) {

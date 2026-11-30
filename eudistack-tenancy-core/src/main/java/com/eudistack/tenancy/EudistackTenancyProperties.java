@@ -1,5 +1,7 @@
 package com.eudistack.tenancy;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Pattern;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -23,11 +25,11 @@ public class EudistackTenancyProperties {
     /** The only schema of a single-tenant service. Requires {@code fixed-tenant}. */
     private String schemaOverride;
 
-    /**
-     * Order of the tenant filter in the HTTP filter chain. Without value each starter uses
-     * {@code Ordered.HIGHEST_PRECEDENCE + 10}, before Spring Security.
-     */
-    private Integer filterOrder;
+    /** Whether the tenant filters check that the slug exists and is active in {@code public.tenant_registry}. */
+    private boolean validateRegistry = true;
+
+    /** Ant-style paths the tenant filters do not enter: they are served without tenant. */
+    private List<String> excludePaths = new ArrayList<>(TenantRequestSupport.DEFAULT_EXCLUDE_PATHS);
 
     public String getSchemaSuffix() {
         return schemaSuffix;
@@ -53,12 +55,20 @@ public class EudistackTenancyProperties {
         this.schemaOverride = schemaOverride;
     }
 
-    public Integer getFilterOrder() {
-        return filterOrder;
+    public boolean isValidateRegistry() {
+        return validateRegistry;
     }
 
-    public void setFilterOrder(Integer filterOrder) {
-        this.filterOrder = filterOrder;
+    public void setValidateRegistry(boolean validateRegistry) {
+        this.validateRegistry = validateRegistry;
+    }
+
+    public List<String> getExcludePaths() {
+        return excludePaths;
+    }
+
+    public void setExcludePaths(List<String> excludePaths) {
+        this.excludePaths = excludePaths == null ? new ArrayList<>() : new ArrayList<>(excludePaths);
     }
 
     /** Whether the service has a single tenant and a fixed schema. */

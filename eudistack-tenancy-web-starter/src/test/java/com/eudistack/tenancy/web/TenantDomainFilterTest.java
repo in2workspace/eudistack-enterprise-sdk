@@ -2,6 +2,7 @@ package com.eudistack.tenancy.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -22,7 +23,7 @@ class TenantDomainFilterTest {
     private final AtomicInteger registryReads = new AtomicInteger();
     private final ActiveTenantRegistry registry = slug -> {
         registryReads.incrementAndGet();
-        return Set.of("acme", "sandbox").contains(slug);
+        return Set.of("acme", "sandbox", "cgcom").contains(slug);
     };
 
     // EC-10
@@ -43,7 +44,7 @@ class TenantDomainFilterTest {
 
     // EC-10
     @Test
-    void doFilter_noHeader_usesTheHost() throws Exception {
+    void doFilter_noHeader_usesTheHostSubdomain() throws Exception {
         MockHttpServletRequest request = request("/api/credentials");
         request.setServerName("sandbox.eudistack.net");
         Seen seen = new Seen();
@@ -69,25 +70,28 @@ class TenantDomainFilterTest {
     }
 
     // EC-11
-    @Test
-    void doFilter_noTenant_continuesWithoutTenant() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"localhost", "eudistack.net", "10.0.0.1"})
+    void doFilter_noTenantOnABusinessPath_returns400(String host) throws Exception {
         MockHttpServletRequest request = request("/api/credentials");
-        request.setServerName("localhost");
+        request.setServerName(host);
         Seen seen = new Seen();
         MockHttpServletResponse response = new MockHttpServletResponse();
 
         new TenantDomainFilter(multiTenant(), registry).doFilter(request, response, seen.chain());
 
-        assertThat(seen.called.get()).isTrue();
-        assertThat(seen.context.get()).isNull();
-        assertThat(seen.attribute.get()).isNull();
-        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.getStatus()).isEqualTo(400);
+        assertThat(response.getContentType()).startsWith("application/problem+json");
+        assertThat(response.getContentAsString()).contains("\"status\":400");
+        assertThat(seen.called.get()).isFalse();
+        assertThat(registryReads).hasValue(0);
     }
 
     // EC-12
     @ParameterizedTest
-    @ValueSource(strings = {"/health", "/health/readiness", "/info", "/prometheus"})
-    void doFilter_operationalPath_continuesWithoutRegistry(String path) throws Exception {
+    @ValueSource(strings = {"/health", "/health/readiness", "/info", "/prometheus", "/actuator/health",
+        "/.well-known/openid-configuration"})
+    void doFilter_excludedPath_continuesWithoutTenantNorRegistry(String path) throws Exception {
         MockHttpServletRequest request = request(path);
         request.addHeader("X-Tenant", "does-not-exist");
         Seen seen = new Seen();
@@ -96,25 +100,39 @@ class TenantDomainFilterTest {
         new TenantDomainFilter(multiTenant(), registry).doFilter(request, response, seen.chain());
 
         assertThat(seen.called.get()).isTrue();
+        assertThat(seen.context.get()).isNull();
         assertThat(response.getStatus()).isEqualTo(200);
         assertThat(registryReads).hasValue(0);
     }
 
     @Test
-    void doFilter_pathThatOnlyLooksOperational_isFiltered() throws Exception {
+    void doFilter_customExcludePaths_replaceTheDefaults() throws Exception {
+        EudistackTenancyProperties tenancy = multiTenant();
+        tenancy.setExcludePaths(List.of("/public/**"));
+        MockHttpServletResponse publicResponse = new MockHttpServletResponse();
+        MockHttpServletResponse healthResponse = new MockHttpServletResponse();
+
+        new TenantDomainFilter(tenancy, registry).doFilter(request("/public/x"), publicResponse, new MockFilterChain());
+        new TenantDomainFilter(tenancy, registry).doFilter(request("/health"), healthResponse, new MockFilterChain());
+
+        assertThat(publicResponse.getStatus()).isEqualTo(200);
+        assertThat(healthResponse.getStatus()).isEqualTo(400);
+    }
+
+    @Test
+    void doFilter_pathThatOnlyLooksExcluded_isFiltered() throws Exception {
         MockHttpServletRequest request = request("/health/../api");
-        request.addHeader("X-Tenant", "does-not-exist");
         MockHttpServletResponse response = new MockHttpServletResponse();
 
         new TenantDomainFilter(multiTenant(), registry).doFilter(request, response, new MockFilterChain());
 
-        assertThat(response.getStatus()).isEqualTo(404);
+        assertThat(response.getStatus()).isEqualTo(400);
     }
 
     // ES-06
     @ParameterizedTest
-    @ValueSource(strings = {"unknown", "<script>alert(1)</script>", "acme\",\"status\":200"})
-    void doFilter_malformedOrInactiveTenant_returns404WithoutEcho(String header) throws Exception {
+    @ValueSource(strings = {"<script>alert(1)</script>", "acme\",\"status\":200", "1acme"})
+    void doFilter_malformedTenant_returns400WithoutEcho(String header) throws Exception {
         MockHttpServletRequest request = request("/api/credentials");
         request.addHeader("X-Tenant", header);
         Seen seen = new Seen();
@@ -122,10 +140,40 @@ class TenantDomainFilterTest {
 
         new TenantDomainFilter(multiTenant(), registry).doFilter(request, response, seen.chain());
 
-        assertThat(response.getStatus()).isEqualTo(404);
+        assertThat(response.getStatus()).isEqualTo(400);
         assertThat(response.getContentType()).startsWith("application/problem+json");
-        assertThat(response.getContentAsString()).contains("\"status\":404").doesNotContain(header);
+        assertThat(response.getContentAsString()).contains("\"status\":400").doesNotContain(header);
         assertThat(seen.called.get()).isFalse();
+        assertThat(registryReads).hasValue(0);
+    }
+
+    // ES-07
+    @Test
+    void doFilter_unknownOrInactiveTenant_returns404WithoutEcho() throws Exception {
+        MockHttpServletRequest request = request("/api/credentials");
+        request.addHeader("X-Tenant", "unknown-tenant");
+        Seen seen = new Seen();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        new TenantDomainFilter(multiTenant(), registry).doFilter(request, response, seen.chain());
+
+        assertThat(response.getStatus()).isEqualTo(404);
+        assertThat(response.getContentAsString()).contains("\"status\":404").doesNotContain("unknown-tenant");
+        assertThat(seen.called.get()).isFalse();
+    }
+
+    @Test
+    void doFilter_validateRegistryOff_publishesAWellFormedTenantWithoutTheRegistry() throws Exception {
+        EudistackTenancyProperties tenancy = multiTenant();
+        tenancy.setValidateRegistry(false);
+        MockHttpServletRequest request = request("/api/credentials");
+        request.addHeader("X-Tenant", "unknown-tenant");
+        Seen seen = new Seen();
+
+        new TenantDomainFilter(tenancy, registry).doFilter(request, new MockHttpServletResponse(), seen.chain());
+
+        assertThat(seen.context.get()).isEqualTo("unknown-tenant");
+        assertThat(registryReads).hasValue(0);
     }
 
     @Test
@@ -146,7 +194,7 @@ class TenantDomainFilterTest {
     }
 
     @Test
-    void doFilter_singleTenant_publishesFixedTenant() throws Exception {
+    void doFilter_singleTenant_publishesTheFixedTenantAfterValidatingIt() throws Exception {
         EudistackTenancyProperties tenancy = new EudistackTenancyProperties();
         tenancy.setFixedTenant("cgcom");
         tenancy.setSchemaOverride("cgcom_adapter");
@@ -157,7 +205,7 @@ class TenantDomainFilterTest {
         new TenantDomainFilter(tenancy, registry).doFilter(request, new MockHttpServletResponse(), seen.chain());
 
         assertThat(seen.context.get()).isEqualTo("cgcom");
-        assertThat(registryReads).hasValue(0);
+        assertThat(registryReads).hasValue(1);
     }
 
     private static MockHttpServletRequest request(String uri) {

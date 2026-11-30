@@ -30,17 +30,25 @@ class WebTenancyAutoConfigurationTest {
                     assertThat(context).hasSingleBean(ActiveTenantRegistry.class);
                     FilterRegistrationBean<?> registration = context.getBean(FilterRegistrationBean.class);
                     assertThat(registration.getFilter()).isInstanceOf(TenantDomainFilter.class);
-                    assertThat(registration.getOrder()).isEqualTo(WebTenancyAutoConfiguration.DEFAULT_FILTER_ORDER);
+                    assertThat(registration.getOrder()).isEqualTo(WebTenancyAutoConfiguration.FILTER_ORDER);
                 });
     }
 
     @Test
-    void autoConfiguration_filterOrderProperty_setsTheOrder() {
+    void autoConfiguration_filterProperties_reachTheFilter() {
         new WebApplicationContextRunner()
                 .withConfiguration(CONFIGURATIONS)
                 .withBean("dataSource", DataSource.class, () -> mock(DataSource.class))
-                .withPropertyValues("eudistack.tenancy.schema-suffix=_verifier", "eudistack.tenancy.filter-order=-200")
-                .run(context -> assertThat(context.getBean(FilterRegistrationBean.class).getOrder()).isEqualTo(-200));
+                .withPropertyValues("eudistack.tenancy.schema-suffix=_verifier",
+                        "eudistack.tenancy.validate-registry=false", "eudistack.tenancy.exclude-paths=/public/**")
+                .run(context -> {
+                    com.eudistack.tenancy.EudistackTenancyProperties tenancy =
+                            context.getBean(com.eudistack.tenancy.EudistackTenancyProperties.class);
+                    assertThat(tenancy.isValidateRegistry()).isFalse();
+                    assertThat(tenancy.getExcludePaths()).containsExactly("/public/**");
+                    assertThat(context.getBean(FilterRegistrationBean.class).getOrder())
+                            .isEqualTo(org.springframework.core.Ordered.HIGHEST_PRECEDENCE + 10);
+                });
     }
 
     @Test
