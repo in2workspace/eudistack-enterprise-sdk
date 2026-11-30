@@ -43,7 +43,9 @@ dependencies {
 | `spring.flyway.url`, `user` y `password` | Todos | El usuario de Flyway (`eudistack_flyway_user`), no el del pool |
 | `spring.flyway.locations` | Todos | Migraciones de los esquemas de tenant, por ejemplo `classpath:db/tenant` |
 
-Toda lectura o escritura de negocio va dentro de una transacción: fuera de ella el pool no asume el rol y PostgreSQL la rechaza. Un trabajo sin petición abre `TenantContext.runWithTenant(slug, ...)` (Servlet) o `TenantReactiveContext.runWithTenant(slug, ...)` (WebFlux) y dentro abre la transacción.
+Toda lectura o escritura de negocio va dentro de una transacción: fuera de ella el pool no asume el rol y PostgreSQL la rechaza. Un trabajo sin petición abre `TenantContext.runWithTenant(slug, ...)` (Servlet) o `TenantReactiveContext.runWithTenant(slug, ...)` (WebFlux) y dentro abre la transacción. Una transacción es de un solo tenant: si dentro de ella cambia el tenant del contexto, la siguiente sentencia falla con `IllegalStateException`.
+
+En WebFlux, el MDC lleva `tenantDomain` si el servicio tiene `spring.reactor.context-propagation=auto`. En Servlet, el tenant vive en un `ScopedValue` del hilo de la petición: un despacho asíncrono o de error, o un executor propio, corre sin tenant (la base rechaza sus consultas de negocio) y tiene que volver a entrar por `TenantContext.runWithTenant`.
 
 ## Desarrollo
 
