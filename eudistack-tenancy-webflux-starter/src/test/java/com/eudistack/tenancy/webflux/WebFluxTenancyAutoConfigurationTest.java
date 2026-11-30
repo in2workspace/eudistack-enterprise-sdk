@@ -18,7 +18,7 @@ class WebFluxTenancyAutoConfigurationTest {
             AutoConfigurations.of(TenancyCoreAutoConfiguration.class, WebFluxTenancyAutoConfiguration.class);
 
     @Test
-    void wrapsTheConnectionFactoryAndRegistersTheFilterInAReactiveApplication() {
+    void autoConfiguration_reactiveApplication_wrapsFactoryAndRegistersFilter() {
         new ReactiveWebApplicationContextRunner()
                 .withConfiguration(CONFIGURATIONS)
                 .withBean("connectionFactory", ConnectionFactory.class, () -> mock(ConnectionFactory.class))
@@ -33,7 +33,7 @@ class WebFluxTenancyAutoConfigurationTest {
     }
 
     @Test
-    void theFilterOrderIsConfigurable() {
+    void autoConfiguration_filterOrderProperty_setsTheOrder() {
         new ReactiveWebApplicationContextRunner()
                 .withConfiguration(CONFIGURATIONS)
                 .withBean("connectionFactory", ConnectionFactory.class, () -> mock(ConnectionFactory.class))
@@ -43,7 +43,7 @@ class WebFluxTenancyAutoConfigurationTest {
     }
 
     @Test
-    void outsideAWebApplicationOnlyWrapsTheConnectionFactory() {
+    void autoConfiguration_noWebApplication_onlyWrapsFactory() {
         new ApplicationContextRunner()
                 .withConfiguration(CONFIGURATIONS)
                 .withBean("connectionFactory", ConnectionFactory.class, () -> mock(ConnectionFactory.class))
@@ -56,7 +56,7 @@ class WebFluxTenancyAutoConfigurationTest {
     }
 
     @Test
-    void doesNotStartWithoutASchemaModel() {
+    void autoConfiguration_noSchemaModel_failsToStart() {
         new ApplicationContextRunner()
                 .withConfiguration(CONFIGURATIONS)
                 .withBean("connectionFactory", ConnectionFactory.class, () -> mock(ConnectionFactory.class))
@@ -64,7 +64,7 @@ class WebFluxTenancyAutoConfigurationTest {
     }
 
     @Test
-    void withoutConnectionFactoryThereIsNothingToWrapNorFilter() {
+    void autoConfiguration_noConnectionFactory_registersNothing() {
         new ReactiveWebApplicationContextRunner()
                 .withConfiguration(CONFIGURATIONS)
                 .run(context -> {

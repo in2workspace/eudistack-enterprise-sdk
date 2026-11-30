@@ -25,7 +25,7 @@ import org.junit.jupiter.api.Test;
 class JdbcActiveTenantRegistryTest {
 
     @Test
-    void keepsTheActiveTenantsForAMinute() throws SQLException {
+    void isActive_withinSixtySeconds_readsTheRegistryOnce() throws SQLException {
         DataSource dataSource = registryWith("acme");
         AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-11-27T10:00:00Z"));
         JdbcActiveTenantRegistry registry = new JdbcActiveTenantRegistry(dataSource, clock(now));
@@ -42,7 +42,7 @@ class JdbcActiveTenantRegistryTest {
     }
 
     @Test
-    void failsWhenTheRegistryCannotBeRead() throws SQLException {
+    void isActive_registryUnreadable_throwsIllegalState() throws SQLException {
         DataSource dataSource = mock(DataSource.class);
         when(dataSource.getConnection()).thenThrow(new SQLException("down", "08001"));
 

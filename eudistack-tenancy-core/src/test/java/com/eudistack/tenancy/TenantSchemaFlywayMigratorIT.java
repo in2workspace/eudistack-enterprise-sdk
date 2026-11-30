@@ -34,7 +34,7 @@ class TenantSchemaFlywayMigratorIT {
 
     // AC-09
     @Test
-    void runningTwiceLeavesTheSamePrivileges() throws Exception {
+    void run_twice_leavesTheSamePrivileges() throws Exception {
         TenancyPostgres.tenantRole("a", true);
         TenancyPostgres.registry(Map.of("a", "active"));
         TenantSchemaFlywayMigrator migrator = migrator(multiTenant());
@@ -54,7 +54,7 @@ class TenantSchemaFlywayMigratorIT {
 
     // AC-09
     @Test
-    void theTenantRoleCanReadAndWriteTheMigratedTables() throws Exception {
+    void run_activeTenant_tenantRoleReadsAndWritesTheMigratedTables() throws Exception {
         TenancyPostgres.tenantRole("a", true);
         TenancyPostgres.registry(Map.of("a", "active"));
 
@@ -78,7 +78,7 @@ class TenantSchemaFlywayMigratorIT {
 
     // EC-08
     @Test
-    void migratesOnlyActiveTenantsAsTheFlywayUser() throws Exception {
+    void run_activeAndInactiveTenants_migratesOnlyActiveAsTheFlywayUser() throws Exception {
         TenancyPostgres.tenantRole("a", true);
         TenancyPostgres.tenantRole("c", true);
         TenancyPostgres.registry(Map.of("a", "active", "c", "inactive"));
@@ -92,7 +92,7 @@ class TenantSchemaFlywayMigratorIT {
 
     // EC-08
     @Test
-    void withoutActiveTenantsMigratesNothing() throws Exception {
+    void run_noActiveTenant_migratesNothing() throws Exception {
         migrator(multiTenant()).run(new DefaultApplicationArguments());
 
         assertThat(schemaOwner("a_mig")).isNull();
@@ -100,7 +100,7 @@ class TenantSchemaFlywayMigratorIT {
 
     // EC-07
     @Test
-    void singleTenantMigratesOnlyItsFixedSchemaWithoutReadingTheRegistry() throws Exception {
+    void run_singleTenant_migratesOnlyTheFixedSchemaWithoutReadingTheRegistry() throws Exception {
         TenancyPostgres.tenantRole("cgcom", true);
         // An active tenant without role: reading the registry would make the run fail.
         TenancyPostgres.registry(Map.of("zz", "active"));
@@ -117,7 +117,7 @@ class TenantSchemaFlywayMigratorIT {
 
     // ES-03
     @Test
-    void failsWhenTheTenantRoleDoesNotExistAndDoesNotCreateIt() throws Exception {
+    void run_tenantRoleMissing_failsAndDoesNotCreateIt() throws Exception {
         TenancyPostgres.registry(Map.of("d", "active"));
         TenantSchemaFlywayMigrator migrator = migrator(multiTenant());
 
@@ -130,7 +130,7 @@ class TenantSchemaFlywayMigratorIT {
 
     // ES-03
     @Test
-    void failsWhenThePoolUserIsNotAMemberOfTheTenantRoleAndDoesNotGrantIt() throws Exception {
+    void run_poolUserNotMember_failsAndDoesNotGrantTheRole() throws Exception {
         TenancyPostgres.tenantRole("e", false);
         TenancyPostgres.registry(Map.of("e", "active"));
         TenantSchemaFlywayMigrator migrator = migrator(multiTenant());

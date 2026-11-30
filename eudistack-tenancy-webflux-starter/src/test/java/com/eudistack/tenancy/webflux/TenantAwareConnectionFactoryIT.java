@@ -71,7 +71,7 @@ class TenantAwareConnectionFactoryIT {
 
     // AC-04
     @Test
-    void aTransactionOfTenantACannotReadNorWriteTheSchemaOfB() {
+    void transaction_tenantAOnSchemaOfB_isRejectedWith42501() {
         StepVerifier.create(TenantReactiveContext.runWithTenant("a", transactional.transactional(
                         text("SELECT name FROM item"))))
                 .expectNext("a")
@@ -90,7 +90,7 @@ class TenantAwareConnectionFactoryIT {
 
     // AC-06, NFR-2
     @Test
-    void afterCommitAndAfterRollbackTheConnectionIsThePoolUserAgain() {
+    void create_afterCommitAndRollback_isThePoolUserAgain() {
         String pid = text("SELECT pg_backend_pid()::text").block();
 
         StepVerifier.create(TenantReactiveContext.runWithTenant("a", transactional.transactional(
@@ -108,7 +108,7 @@ class TenantAwareConnectionFactoryIT {
 
     // AC-08
     @Test
-    void aQueryOutsideATransactionDoesNotAssumeTheRole() {
+    void execute_outsideATransaction_doesNotAssumeTheRole() {
         StepVerifier.create(TenantReactiveContext.runWithTenant("a", text("SELECT name FROM a_flux.item")))
                 .expectErrorSatisfies(e -> assertThat(sqlState(e)).isEqualTo(INSUFFICIENT_PRIVILEGE))
                 .verify();
@@ -116,7 +116,7 @@ class TenantAwareConnectionFactoryIT {
 
     // EC-02
     @Test
-    void withoutTenantATransactionOnlySeesPublic() {
+    void transaction_withoutTenant_onlySeesPublic() {
         StepVerifier.create(transactional.transactional(
                         text("SELECT count(*)::text FROM tenant_registry")
                                 .zipWith(text("SELECT current_user::text"))
@@ -135,7 +135,7 @@ class TenantAwareConnectionFactoryIT {
 
     // EC-04
     @Test
-    void theSamePhysicalConnectionServesTheNextTenant() {
+    void transaction_nextTenantOnTheSamePhysicalConnection_seesOnlyItsSchema() {
         String pid = text("SELECT pg_backend_pid()::text").block();
 
         StepVerifier.create(TenantReactiveContext.runWithTenant("a", transactional.transactional(
@@ -154,7 +154,7 @@ class TenantAwareConnectionFactoryIT {
 
     // EC-05
     @Test
-    void aJobOutsideAnyRequestEntersThroughRunWithTenant() {
+    void runWithTenant_jobOutsideARequest_assumesTheTenantRole() {
         Mono<String> job = transactional.transactional(text("SELECT current_user || ':' || (SELECT name FROM item)"));
 
         StepVerifier.create(TenantReactiveContext.runWithTenant("b", job))
@@ -165,7 +165,7 @@ class TenantAwareConnectionFactoryIT {
 
     // ES-01, NFR-2
     @Test
-    void aFailedSetLocalPropagatesAndThePhysicalConnectionIsNotLentAgain() {
+    void beginTransaction_setLocalFails_propagatesAndThePhysicalConnectionIsDiscarded() {
         String pid = text("SELECT pg_backend_pid()::text").block();
 
         StepVerifier.create(TenantReactiveContext.runWithTenant("zz", transactional.transactional(
@@ -180,7 +180,7 @@ class TenantAwareConnectionFactoryIT {
 
     // NFR-1
     @Test
-    void bothSetLocalTakeLessThanOneMillisecond() {
+    void forTenant_openTransaction_takesLessThanOneMillisecond() {
         String sql = TenantSessionSql.forTenant("a", "a_flux");
         int iterations = 200;
         long[] nanos;
@@ -214,7 +214,7 @@ class TenantAwareConnectionFactoryIT {
     }
 
     @Test
-    void theRegistryReadsTheActiveTenantsAsThePoolUser() {
+    void activeTenants_poolUser_readsTheRegistry() {
         StepVerifier.create(new R2dbcActiveTenantRegistry(factory).activeTenants())
                 .assertNext(slugs -> assertThat(slugs).contains("a", "b").doesNotContain("zz"))
                 .verifyComplete();

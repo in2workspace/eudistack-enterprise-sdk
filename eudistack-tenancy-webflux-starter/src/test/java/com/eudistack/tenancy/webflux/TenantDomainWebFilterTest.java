@@ -45,7 +45,7 @@ class TenantDomainWebFilterTest {
 
     // EC-09
     @Test
-    void writesTheTenantOfTheHeaderInTheContextTheAttributeAndTheMdc() {
+    void filter_headerTenant_writesContextAttributeAndMdc() {
         MockServerWebExchange exchange = exchange(MockServerHttpRequest.get("http://localhost/api/credentials")
                 .header("X-Tenant", "Acme"));
         Seen seen = new Seen();
@@ -60,7 +60,7 @@ class TenantDomainWebFilterTest {
 
     // EC-09
     @Test
-    void usesTheHostWithoutHeader() {
+    void filter_noHeader_usesTheHost() {
         MockServerWebExchange exchange = exchange(MockServerHttpRequest.get("http://sandbox.eudistack.net/api/x"));
         Seen seen = new Seen();
 
@@ -71,7 +71,7 @@ class TenantDomainWebFilterTest {
 
     // EC-11
     @Test
-    void continuesWithoutTenantWhenNoneIsGiven() {
+    void filter_noTenant_continuesWithoutTenant() {
         MockServerWebExchange exchange = exchange(MockServerHttpRequest.get("http://localhost/api/credentials"));
         Seen seen = new Seen();
 
@@ -86,7 +86,7 @@ class TenantDomainWebFilterTest {
     // EC-12
     @ParameterizedTest
     @ValueSource(strings = {"/health", "/health/readiness", "/info", "/prometheus"})
-    void doesNotFilterOperationalPaths(String path) {
+    void filter_operationalPath_continuesWithoutRegistry(String path) {
         MockServerWebExchange exchange = exchange(MockServerHttpRequest.get("http://localhost" + path)
                 .header("X-Tenant", "does-not-exist"));
         Seen seen = new Seen();
@@ -100,7 +100,7 @@ class TenantDomainWebFilterTest {
     // ES-06
     @ParameterizedTest
     @ValueSource(strings = {"unknown", "<script>alert(1)</script>", "acme\",\"status\":200"})
-    void answersNotFoundForAMalformedOrInactiveTenantWithoutEchoingIt(String header) {
+    void filter_malformedOrInactiveTenant_returns404WithoutEcho(String header) {
         MockServerWebExchange exchange = exchange(MockServerHttpRequest.get("http://localhost/api/credentials")
                 .header("X-Tenant", header));
         Seen seen = new Seen();
@@ -114,7 +114,7 @@ class TenantDomainWebFilterTest {
     }
 
     @Test
-    void answersServiceUnavailableWhenTheRegistryCannotBeRead() {
+    void filter_registryUnreadable_returns503() {
         MockServerWebExchange exchange = exchange(MockServerHttpRequest.get("http://localhost/api/credentials")
                 .header("X-Tenant", "acme"));
         Seen seen = new Seen();
@@ -128,7 +128,7 @@ class TenantDomainWebFilterTest {
     }
 
     @Test
-    void anErrorOfTheChainIsNotMistakenForARegistryFailure() {
+    void filter_chainFails_propagatesTheChainError() {
         MockServerWebExchange exchange = exchange(MockServerHttpRequest.get("http://localhost/api/credentials")
                 .header("X-Tenant", "acme"));
         WebFilterChain failing = ex -> Mono.error(new IllegalArgumentException("business"));
@@ -139,7 +139,7 @@ class TenantDomainWebFilterTest {
     }
 
     @Test
-    void aSingleTenantServiceAlwaysWritesItsTenant() {
+    void filter_singleTenant_writesFixedTenant() {
         EudistackTenancyProperties tenancy = new EudistackTenancyProperties();
         tenancy.setFixedTenant("cgcom");
         tenancy.setSchemaOverride("cgcom_adapter");
@@ -154,7 +154,7 @@ class TenantDomainWebFilterTest {
     }
 
     @Test
-    void exposesItsOrder() {
+    void getOrder_configuredOrder_returnsIt() {
         assertThat(new TenantDomainWebFilter(multiTenant(), registry, -200).getOrder()).isEqualTo(-200);
     }
 

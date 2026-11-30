@@ -26,13 +26,13 @@ class TenantAwareDataSourceTest {
 
     // ES-05
     @Test
-    void doesNotLendConnectionsWithOtherCredentials() {
+    void getConnection_otherCredentials_throwsUnsupportedOperation() {
         assertThatThrownBy(() -> dataSource.getConnection("someone", "else"))
                 .isInstanceOf(UnsupportedOperationException.class);
     }
 
     @Test
-    void unwrapsToItselfOrToThePool() throws SQLException {
+    void unwrap_selfOrPoolType_returnsMatchingObject() throws SQLException {
         when(delegate.isWrapperFor(StringBuilder.class)).thenReturn(true);
         when(delegate.unwrap(StringBuilder.class)).thenReturn(new StringBuilder("pool"));
 
@@ -44,7 +44,7 @@ class TenantAwareDataSourceTest {
     }
 
     @Test
-    void delegatesTheRestToThePool() throws Exception {
+    void otherMethods_any_delegateToThePool() throws Exception {
         PrintWriter writer = new PrintWriter(new StringWriter());
         when(delegate.getLogWriter()).thenReturn(writer);
         when(delegate.getLoginTimeout()).thenReturn(7);
@@ -61,7 +61,7 @@ class TenantAwareDataSourceTest {
     }
 
     @Test
-    void theConnectionIsAProxyThatUnwrapsAndDelegates() throws SQLException {
+    void getConnection_proxy_unwrapsAndDelegates() throws SQLException {
         Connection physical = mock(Connection.class);
         when(delegate.getConnection()).thenReturn(physical);
         when(physical.isWrapperFor(StringBuilder.class)).thenReturn(false);
@@ -79,7 +79,7 @@ class TenantAwareDataSourceTest {
     }
 
     @Test
-    void anExceptionOfThePoolIsThrownUnwrapped() throws SQLException {
+    void getConnection_poolThrows_throwsTheOriginalException() throws SQLException {
         Connection physical = mock(Connection.class);
         when(delegate.getConnection()).thenReturn(physical);
         SQLException failure = new SQLException("gone", "08003");
@@ -92,7 +92,7 @@ class TenantAwareDataSourceTest {
 
     // EC-05
     @Test
-    void runWithTenantRejectsAnInvalidSlugAndLeavesNoTenant() {
+    void runWithTenant_invalidSlug_throwsAndLeavesNoTenant() {
         assertThatIllegalArgumentException().isThrownBy(() -> TenantContext.runWithTenant("ACME", () -> {
         }));
         assertThat(TenantContext.current()).isEmpty();

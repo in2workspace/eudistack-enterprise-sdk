@@ -70,7 +70,7 @@ class TenantAwareDataSourceIT {
 
     // AC-03
     @Test
-    void aTransactionOfTenantACannotReadNorWriteTheSchemaOfB() {
+    void transaction_tenantAOnSchemaOfB_isRejectedWith42501() {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         TransactionTemplate transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
 
@@ -88,7 +88,7 @@ class TenantAwareDataSourceIT {
 
     // AC-05, NFR-2
     @Test
-    void afterCommitAndAfterRollbackTheConnectionIsThePoolUserAgain() throws Exception {
+    void getConnection_afterCommitAndRollback_isThePoolUserAgain() throws Exception {
         int pid = backendPid();
         inTenant("a", () -> {
             try (Connection connection = dataSource.getConnection()) {
@@ -111,7 +111,7 @@ class TenantAwareDataSourceIT {
 
     // AC-07
     @Test
-    void aQueryInAutocommitDoesNotAssumeTheRole() {
+    void createStatement_autocommit_doesNotAssumeTheRole() {
         inTenant("a", () -> {
             try (Connection connection = dataSource.getConnection()) {
                 assertThatThrownBy(() -> single(connection, "SELECT name FROM a_web.item"))
@@ -123,7 +123,7 @@ class TenantAwareDataSourceIT {
 
     // EC-03
     @Test
-    void withoutTenantATransactionOnlySeesPublic() throws Exception {
+    void transaction_withoutTenant_onlySeesPublic() throws Exception {
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
             assertThat(single(connection, "SELECT count(*) FROM tenant_registry")).isEqualTo("2");
@@ -137,7 +137,7 @@ class TenantAwareDataSourceIT {
 
     // EC-04
     @Test
-    void theSamePhysicalConnectionServesTheNextTenant() throws Exception {
+    void transaction_nextTenantOnTheSamePhysicalConnection_seesOnlyItsSchema() throws Exception {
         int pid = backendPid();
         inTenant("a", () -> inTransaction(connection -> assertThat(single(connection, "SELECT name FROM item"))
                 .isEqualTo("a")));
@@ -156,7 +156,7 @@ class TenantAwareDataSourceIT {
 
     // EC-05
     @Test
-    void aJobOutsideAnyRequestEntersThroughRunWithTenant() {
+    void runWithTenant_jobOutsideARequest_assumesTheTenantRole() {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         TransactionTemplate transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
 
@@ -169,7 +169,7 @@ class TenantAwareDataSourceIT {
 
     // EC-06
     @Test
-    void theRoleIsAssumedOncePerTransaction() {
+    void prepareStatement_severalInOneTransaction_assumesTheRoleOnceBeforeTheFirst() {
         inTenant("a", () -> {
             try (Connection connection = dataSource.getConnection()) {
                 connection.setAutoCommit(false);
@@ -197,7 +197,7 @@ class TenantAwareDataSourceIT {
 
     // ES-02, NFR-2
     @Test
-    void aFailedSetLocalIsThrownAndThePhysicalConnectionIsNotLentAgain() throws Exception {
+    void prepareStatement_setLocalFails_throwsAndThePhysicalConnectionIsEvicted() throws Exception {
         int pid = backendPid();
         inTenant("zz", () -> {
             try (Connection connection = dataSource.getConnection()) {
@@ -216,7 +216,7 @@ class TenantAwareDataSourceIT {
 
     // NFR-1
     @Test
-    void bothSetLocalTakeLessThanOneMillisecond() throws Exception {
+    void forTenant_openTransaction_takesLessThanOneMillisecond() throws Exception {
         int iterations = 200;
         long[] nanos = new long[iterations];
         try (Connection connection = TenancyPostgres.appConnection(); Statement statement = connection.createStatement()) {
@@ -244,7 +244,7 @@ class TenantAwareDataSourceIT {
     }
 
     @Test
-    void theRegistryReadsTheActiveTenantsAsThePoolUser() {
+    void isActive_poolUser_readsTheRegistry() {
         JdbcActiveTenantRegistry registry = new JdbcActiveTenantRegistry(dataSource);
 
         assertThat(registry.isActive("a")).isTrue();

@@ -27,7 +27,7 @@ class TenantDomainFilterTest {
 
     // EC-10
     @Test
-    void publishesTheTenantOfTheHeaderForTheChainAndCleansUp() throws Exception {
+    void doFilter_headerTenant_publishesForTheChainAndCleansUp() throws Exception {
         MockHttpServletRequest request = request("/api/credentials");
         request.addHeader("X-Tenant", "acme");
         Seen seen = new Seen();
@@ -43,7 +43,7 @@ class TenantDomainFilterTest {
 
     // EC-10
     @Test
-    void usesTheHostWithoutHeader() throws Exception {
+    void doFilter_noHeader_usesTheHost() throws Exception {
         MockHttpServletRequest request = request("/api/credentials");
         request.setServerName("sandbox.eudistack.net");
         Seen seen = new Seen();
@@ -54,7 +54,7 @@ class TenantDomainFilterTest {
     }
 
     @Test
-    void restoresAPreviousMdcValue() throws Exception {
+    void doFilter_previousMdcValue_restoresIt() throws Exception {
         MockHttpServletRequest request = request("/api/credentials");
         request.addHeader("X-Tenant", "acme");
         MDC.put(TenantContextKeys.TENANT, "outer");
@@ -70,7 +70,7 @@ class TenantDomainFilterTest {
 
     // EC-11
     @Test
-    void continuesWithoutTenantWhenNoneIsGiven() throws Exception {
+    void doFilter_noTenant_continuesWithoutTenant() throws Exception {
         MockHttpServletRequest request = request("/api/credentials");
         request.setServerName("localhost");
         Seen seen = new Seen();
@@ -87,7 +87,7 @@ class TenantDomainFilterTest {
     // EC-12
     @ParameterizedTest
     @ValueSource(strings = {"/health", "/health/readiness", "/info", "/prometheus"})
-    void doesNotFilterOperationalPaths(String path) throws Exception {
+    void doFilter_operationalPath_continuesWithoutRegistry(String path) throws Exception {
         MockHttpServletRequest request = request(path);
         request.addHeader("X-Tenant", "does-not-exist");
         Seen seen = new Seen();
@@ -101,7 +101,7 @@ class TenantDomainFilterTest {
     }
 
     @Test
-    void filtersAPathThatOnlyLooksOperational() throws Exception {
+    void doFilter_pathThatOnlyLooksOperational_isFiltered() throws Exception {
         MockHttpServletRequest request = request("/health/../api");
         request.addHeader("X-Tenant", "does-not-exist");
         MockHttpServletResponse response = new MockHttpServletResponse();
@@ -114,7 +114,7 @@ class TenantDomainFilterTest {
     // ES-06
     @ParameterizedTest
     @ValueSource(strings = {"unknown", "<script>alert(1)</script>", "acme\",\"status\":200"})
-    void answersNotFoundForAMalformedOrInactiveTenantWithoutEchoingIt(String header) throws Exception {
+    void doFilter_malformedOrInactiveTenant_returns404WithoutEcho(String header) throws Exception {
         MockHttpServletRequest request = request("/api/credentials");
         request.addHeader("X-Tenant", header);
         Seen seen = new Seen();
@@ -129,7 +129,7 @@ class TenantDomainFilterTest {
     }
 
     @Test
-    void answersServiceUnavailableWhenTheRegistryCannotBeRead() throws Exception {
+    void doFilter_registryUnreadable_returns503() throws Exception {
         MockHttpServletRequest request = request("/api/credentials");
         request.addHeader("X-Tenant", "acme");
         Seen seen = new Seen();
@@ -146,7 +146,7 @@ class TenantDomainFilterTest {
     }
 
     @Test
-    void aSingleTenantServiceAlwaysPublishesItsTenant() throws Exception {
+    void doFilter_singleTenant_publishesFixedTenant() throws Exception {
         EudistackTenancyProperties tenancy = new EudistackTenancyProperties();
         tenancy.setFixedTenant("cgcom");
         tenancy.setSchemaOverride("cgcom_adapter");

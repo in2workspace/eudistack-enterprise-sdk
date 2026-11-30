@@ -14,7 +14,7 @@ class TenancyCoreAutoConfigurationTest {
             .withConfiguration(AutoConfigurations.of(TenancyCoreAutoConfiguration.class));
 
     @Test
-    void bindsThePropertiesWithoutAMigratorWhenNoSchemaModelIsDeclared() {
+    void autoConfiguration_noSchemaModel_bindsPropertiesWithoutMigrator() {
         runner.run(context -> {
             assertThat(context).hasSingleBean(EudistackTenancyProperties.class);
             assertThat(context).doesNotHaveBean(TenantSchemaFlywayMigrator.class);
@@ -22,7 +22,7 @@ class TenancyCoreAutoConfigurationTest {
     }
 
     @Test
-    void createsTheMigratorForAMultiTenantService() {
+    void autoConfiguration_schemaSuffix_createsTheMigrator() {
         runner.withPropertyValues("eudistack.tenancy.schema-suffix=_issuer")
                 .run(context -> {
                     assertThat(context).hasSingleBean(TenantSchemaFlywayMigrator.class);
@@ -32,14 +32,14 @@ class TenancyCoreAutoConfigurationTest {
     }
 
     @Test
-    void createsTheMigratorForASingleTenantService() {
+    void autoConfiguration_schemaOverride_createsTheMigrator() {
         runner.withPropertyValues("eudistack.tenancy.fixed-tenant=cgcom",
                         "eudistack.tenancy.schema-override=cgcom_adapter")
                 .run(context -> assertThat(context).hasSingleBean(TenantSchemaFlywayMigrator.class));
     }
 
     @Test
-    void failsToStartWithAnInvalidSchemaModel() {
+    void autoConfiguration_invalidSchemaModel_failsToStart() {
         runner.withPropertyValues("eudistack.tenancy.schema-override=cgcom_adapter")
                 .run(context -> assertThat(context).hasFailed());
     }

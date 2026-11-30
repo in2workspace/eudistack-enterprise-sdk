@@ -17,12 +17,12 @@ class WebfluxStarterArchitectureTest {
             .importPackages("com.eudistack.tenancy");
 
     @Test
-    void doesNotDependOnJakartaServlet() {
+    void sdkClasses_webfluxStarter_doNotDependOnJakartaServlet() {
         noClasses().should().dependOnClassesThat().resideInAPackage("jakarta.servlet..").check(SDK);
     }
 
     @Test
-    void doesNotDependOnSpringWebMvcNorServletSupport() {
+    void sdkClasses_webfluxStarter_doNotDependOnSpringWebMvcNorServletSupport() {
         noClasses().should().dependOnClassesThat()
                 .resideInAnyPackage("org.springframework.web.servlet..", "org.springframework.web.filter..",
                         "org.springframework.boot.web.servlet..")
@@ -30,7 +30,7 @@ class WebfluxStarterArchitectureTest {
     }
 
     @Test
-    void doesNotDependOnTheServletStarter() {
+    void sdkClasses_webfluxStarter_doNotDependOnTheServletStarter() {
         noClasses().should().dependOnClassesThat().resideInAPackage("com.eudistack.tenancy.web")
                 .orShould().dependOnClassesThat().resideInAPackage("com.eudistack.tenancy.web.autoconfigure")
                 .allowEmptyShould(true)

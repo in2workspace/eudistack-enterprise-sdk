@@ -25,7 +25,7 @@ class TenantSchemaFlywayMigratorTest {
     // ES-04
     @ParameterizedTest
     @ValueSource(strings = {"url", "user", "password"})
-    void doesNotStartWithoutTheFlywayCredentials(String missing) {
+    void run_flywayCredentialMissing_throwsIllegalState(String missing) {
         FlywayProperties flyway = new FlywayProperties();
         flyway.setUrl("url".equals(missing) ? null : "jdbc:postgresql://localhost/db");
         flyway.setUser("user".equals(missing) ? " " : "eudistack_flyway_user");
@@ -39,7 +39,7 @@ class TenantSchemaFlywayMigratorTest {
     }
 
     @Test
-    void runsBeforeTheOtherRunners() {
+    void getOrder_always_returnsHighestPrecedence() {
         TenantSchemaFlywayMigrator migrator = new TenantSchemaFlywayMigrator(new FlywayProperties(),
                 EudistackTenancyPropertiesTest.multiTenant("_issuer"));
 
@@ -48,7 +48,7 @@ class TenantSchemaFlywayMigratorTest {
 
     // ES-03: a rejected grant is not swallowed, whatever its SQLSTATE
     @Test
-    void propagatesARejectedGrant() throws SQLException {
+    void grantTenantRole_grantRejected_propagatesTheSqlException() throws SQLException {
         Connection connection = mock(Connection.class);
         PreparedStatement check = mock(PreparedStatement.class);
         ResultSet result = mock(ResultSet.class);

@@ -20,7 +20,7 @@ class WebTenancyAutoConfigurationTest {
             AutoConfigurations.of(TenancyCoreAutoConfiguration.class, WebTenancyAutoConfiguration.class);
 
     @Test
-    void wrapsTheDataSourceAndRegistersTheFilterInAServletApplication() {
+    void autoConfiguration_servletApplication_wrapsDataSourceAndRegistersFilter() {
         new WebApplicationContextRunner()
                 .withConfiguration(CONFIGURATIONS)
                 .withBean("dataSource", DataSource.class, () -> mock(DataSource.class))
@@ -35,7 +35,7 @@ class WebTenancyAutoConfigurationTest {
     }
 
     @Test
-    void theFilterOrderIsConfigurable() {
+    void autoConfiguration_filterOrderProperty_setsTheOrder() {
         new WebApplicationContextRunner()
                 .withConfiguration(CONFIGURATIONS)
                 .withBean("dataSource", DataSource.class, () -> mock(DataSource.class))
@@ -44,7 +44,7 @@ class WebTenancyAutoConfigurationTest {
     }
 
     @Test
-    void outsideAWebApplicationOnlyWrapsTheDataSource() {
+    void autoConfiguration_noWebApplication_onlyWrapsDataSource() {
         new ApplicationContextRunner()
                 .withConfiguration(CONFIGURATIONS)
                 .withBean("dataSource", DataSource.class, () -> mock(DataSource.class))
@@ -57,7 +57,7 @@ class WebTenancyAutoConfigurationTest {
     }
 
     @Test
-    void doesNotStartWithoutASchemaModel() {
+    void autoConfiguration_noSchemaModel_failsToStart() {
         new ApplicationContextRunner()
                 .withConfiguration(CONFIGURATIONS)
                 .withBean("dataSource", DataSource.class, () -> mock(DataSource.class))
@@ -65,7 +65,7 @@ class WebTenancyAutoConfigurationTest {
     }
 
     @Test
-    void withoutDataSourceThereIsNothingToWrapNorFilter() {
+    void autoConfiguration_noDataSource_registersNothing() {
         new WebApplicationContextRunner()
                 .withConfiguration(CONFIGURATIONS)
                 .run(context -> {

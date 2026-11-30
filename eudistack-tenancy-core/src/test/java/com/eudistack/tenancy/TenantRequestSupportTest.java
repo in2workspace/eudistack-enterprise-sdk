@@ -18,7 +18,7 @@ class TenantRequestSupportTest {
     // EC-12
     @ParameterizedTest
     @ValueSource(strings = {"/health", "/health/readiness", "/health/liveness", "/info", "/prometheus"})
-    void operationalPathsAreNotFiltered(String path) {
+    void isOperationalPath_operationalEndpoint_returnsTrue(String path) {
         assertThat(TenantRequestSupport.isOperationalPath(path)).isTrue();
     }
 
@@ -26,12 +26,12 @@ class TenantRequestSupportTest {
     @NullAndEmptySource
     @ValueSource(strings = {"/api/credentials", "/healthz", "/health/../api", "/health/%2e%2e/api",
         "/health;x=1", "//health", "/health/./x", "/health\\..\\api", "/health/..", "/info/x"})
-    void otherPathsAreFiltered(String path) {
+    void isOperationalPath_otherOrAmbiguousPath_returnsFalse(String path) {
         assertThat(TenantRequestSupport.isOperationalPath(path)).isFalse();
     }
 
     @Test
-    void normalisesTrimmedLowerCase() {
+    void normalise_paddedMixedCase_returnsTrimmedLowerCase() {
         assertThat(TenantRequestSupport.normalise("  Acme ")).contains("acme");
         assertThat(TenantRequestSupport.normalise(" ")).isEmpty();
         assertThat(TenantRequestSupport.normalise(null)).isEmpty();
@@ -39,20 +39,20 @@ class TenantRequestSupportTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"acme.eudistack.net", "ACME.eudistack.net", "acme.eudistack.net:8443", "acme.localhost"})
-    void hostLabelIsTheFirstLabel(String host) {
+    void hostLabel_qualifiedHost_returnsFirstLabel(String host) {
         assertThat(TenantRequestSupport.hostLabel(host)).contains("acme");
     }
 
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = {"localhost", "localhost:8080", "10.0.0.1", "10.0.0.1:80", "[::1]:8080", ".eudistack.net"})
-    void noHostLabelForBareNamesAndAddresses(String host) {
+    void hostLabel_bareNameOrAddress_returnsEmpty(String host) {
         assertThat(TenantRequestSupport.hostLabel(host)).isEmpty();
     }
 
     // EC-09, EC-10
     @Test
-    void headerWins() {
+    void resolve_headerAndHost_usesTheHeader() {
         TenantResolution resolution = TenantResolution.resolve(multiTenant(), "Acme", "sandbox.eudistack.net", ACTIVE);
 
         assertThat(resolution).isEqualTo(new TenantResolution(TenantResolution.Kind.TENANT, "acme"));
@@ -60,7 +60,7 @@ class TenantRequestSupportTest {
 
     // EC-09, EC-10
     @Test
-    void hostIsUsedWithoutHeader() {
+    void resolve_noHeader_usesTheHost() {
         TenantResolution resolution = TenantResolution.resolve(multiTenant(), null, "sandbox.eudistack.net", ACTIVE);
 
         assertThat(resolution.tenant()).isEqualTo("sandbox");
@@ -69,7 +69,7 @@ class TenantRequestSupportTest {
     // ES-06
     @ParameterizedTest
     @ValueSource(strings = {"acme\"}", "1acme", "unknown", "acme.b"})
-    void aMalformedOrInactiveHeaderIsNotFound(String header) {
+    void resolve_malformedOrInactiveHeader_returnsNotFound(String header) {
         TenantResolution resolution = TenantResolution.resolve(multiTenant(), header, null, ACTIVE);
 
         assertThat(resolution.kind()).isEqualTo(TenantResolution.Kind.NOT_FOUND);
@@ -80,14 +80,14 @@ class TenantRequestSupportTest {
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = {"localhost", "api.eudistack.net", "10.0.0.1"})
-    void aHostThatIsNotAnActiveTenantLeavesNoTenant(String host) {
+    void resolve_hostNotAnActiveTenant_returnsNone(String host) {
         TenantResolution resolution = TenantResolution.resolve(multiTenant(), " ", host, ACTIVE);
 
         assertThat(resolution.kind()).isEqualTo(TenantResolution.Kind.NONE);
     }
 
     @Test
-    void aSingleTenantServiceAlwaysServesItsTenantWithoutTheRegistry() {
+    void resolve_singleTenant_returnsFixedTenantWithoutRegistry() {
         EudistackTenancyProperties tenancy = EudistackTenancyPropertiesTest.singleTenant();
         Predicate<String> failing = slug -> {
             throw new IllegalStateException("registry not expected");
@@ -99,7 +99,7 @@ class TenantRequestSupportTest {
     }
 
     @Test
-    void aRegistryFailurePropagates() {
+    void resolve_registryFails_propagates() {
         Predicate<String> failing = slug -> {
             throw new IllegalStateException("registry down");
         };
@@ -109,7 +109,7 @@ class TenantRequestSupportTest {
     }
 
     @Test
-    void theProblemBodiesNeverCarryTheReceivedValue() {
+    void problemBodies_constant_neverCarryTheReceivedValue() {
         assertThat(TenantRequestSupport.NOT_FOUND_BODY).contains("\"status\":404").doesNotContain("%s");
         assertThat(TenantRequestSupport.UNAVAILABLE_BODY).contains("\"status\":503");
     }

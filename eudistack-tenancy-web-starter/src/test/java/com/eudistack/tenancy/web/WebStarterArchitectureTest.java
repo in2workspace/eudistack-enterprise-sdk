@@ -17,27 +17,27 @@ class WebStarterArchitectureTest {
             .importPackages("com.eudistack.tenancy");
 
     @Test
-    void doesNotDependOnSpringWebReactive() {
+    void sdkClasses_servletStarter_doNotDependOnSpringWebReactive() {
         noClasses().should().dependOnClassesThat().resideInAPackage("org.springframework.web.reactive..")
                 .check(SDK);
     }
 
     @Test
-    void doesNotDependOnReactorNorR2dbc() {
+    void sdkClasses_servletStarter_doNotDependOnReactorNorR2dbc() {
         noClasses().should().dependOnClassesThat()
                 .resideInAnyPackage("reactor..", "io.r2dbc..", "org.springframework.r2dbc..")
                 .check(SDK);
     }
 
     @Test
-    void doesNotDependOnTheWebFluxStarter() {
+    void sdkClasses_servletStarter_doNotDependOnTheWebFluxStarter() {
         noClasses().should().dependOnClassesThat().resideInAPackage("com.eudistack.tenancy.webflux..")
                 .allowEmptyShould(true)
                 .check(SDK);
     }
 
     @Test
-    void theCoreDoesNotDependOnAnyWebStack() {
+    void coreClasses_any_doNotDependOnAnyWebStack() {
         noClasses().that().resideInAPackage("com.eudistack.tenancy")
                 .should().dependOnClassesThat()
                 .resideInAnyPackage("jakarta.servlet..", "org.springframework.web..", "reactor..", "io.r2dbc..")

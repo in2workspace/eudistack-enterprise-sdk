@@ -12,13 +12,13 @@ class TenantSlugTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"a", "acme", "acme-1", "acme_2", "sandbox", "cgcom"})
-    void acceptsValidSlugs(String slug) {
+    void require_validSlug_returnsIt(String slug) {
         assertThat(TenantSlug.require(slug)).isEqualTo(slug);
         assertThat(TenantSlug.isValid(slug)).isTrue();
     }
 
     @Test
-    void acceptsTheLongestSlug() {
+    void require_longestSlug_returnsItAndRoleFitsPostgres() {
         String slug = "a" + "b".repeat(50);
 
         assertThat(TenantSlug.require(slug)).hasSize(51);
@@ -29,7 +29,7 @@ class TenantSlugTest {
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = {"Acme", "1acme", "-acme", "acme\"; DROP ROLE x; --", "acme'", "acme.b", "acme b", " acme"})
-    void rejectsInvalidSlugsWithoutRepeatingThem(String slug) {
+    void require_invalidSlug_throwsWithoutRepeatingIt(String slug) {
         assertThatIllegalArgumentException()
                 .isThrownBy(() -> TenantSlug.require(slug))
                 .withMessageNotContaining("DROP");
@@ -38,18 +38,18 @@ class TenantSlugTest {
 
     // EC-01
     @Test
-    void rejectsASlugLongerThan51Characters() {
+    void require_slugLongerThan51_throwsIllegalArgument() {
         assertThatIllegalArgumentException().isThrownBy(() -> TenantSlug.require("a".repeat(52)));
     }
 
     @Test
-    void roleNameIsPrefixed() {
+    void roleName_validSlug_returnsPrefixedRole() {
         assertThat(TenantSlug.roleName("acme")).isEqualTo("role_tenant_acme");
     }
 
     // EC-01
     @Test
-    void roleNameRejectsInvalidSlugs() {
+    void roleName_invalidSlug_throwsIllegalArgument() {
         assertThatIllegalArgumentException().isThrownBy(() -> TenantSlug.roleName("ACME"));
     }
 }

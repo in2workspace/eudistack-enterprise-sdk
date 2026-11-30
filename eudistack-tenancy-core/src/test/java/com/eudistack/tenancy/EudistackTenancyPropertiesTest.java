@@ -11,7 +11,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 class EudistackTenancyPropertiesTest {
 
     @Test
-    void multiTenantSchemaIsSlugPlusSuffix() {
+    void schemaFor_multiTenant_returnsSlugPlusSuffix() {
         EudistackTenancyProperties properties = multiTenant("_issuer");
 
         assertThat(properties.isSingleTenant()).isFalse();
@@ -20,12 +20,12 @@ class EudistackTenancyPropertiesTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"_issuer", "_business_wallet", "_verifier", "_issuance_portal"})
-    void acceptsThePlatformSuffixes(String suffix) {
+    void schemaFor_platformSuffix_returnsSlugPlusSuffix(String suffix) {
         assertThat(multiTenant(suffix).schemaFor("sandbox")).isEqualTo("sandbox" + suffix);
     }
 
     @Test
-    void singleTenantAlwaysUsesTheFixedSchema() {
+    void schemaFor_singleTenant_returnsFixedSchema() {
         EudistackTenancyProperties properties = singleTenant();
 
         assertThat(properties.isSingleTenant()).isTrue();
@@ -33,35 +33,35 @@ class EudistackTenancyPropertiesTest {
     }
 
     @Test
-    void singleTenantRejectsAnotherTenant() {
+    void schemaFor_singleTenantOtherSlug_throwsIllegalArgument() {
         assertThatIllegalArgumentException().isThrownBy(() -> singleTenant().schemaFor("acme"));
     }
 
     @Test
-    void schemaForRejectsAnInvalidSlug() {
+    void schemaFor_invalidSlug_throwsIllegalArgument() {
         assertThatIllegalArgumentException().isThrownBy(() -> multiTenant("_issuer").schemaFor("ACME"));
     }
 
     @Test
-    void schemaForRejectsASchemaLongerThanPostgresAllows() {
+    void schemaFor_schemaTooLong_throwsIllegalArgument() {
         String slug = "a".repeat(51);
 
         assertThatIllegalArgumentException().isThrownBy(() -> multiTenant("_issuance_portal").schemaFor(slug));
     }
 
     @Test
-    void requiresASchemaModel() {
+    void validate_noSchemaModel_throwsIllegalState() {
         assertThatIllegalStateException().isThrownBy(() -> new EudistackTenancyProperties().validate());
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"issuer", "_Issuer", "_iss-uer", "_"})
-    void rejectsAnInvalidSuffix(String suffix) {
+    void validate_invalidSuffix_throwsIllegalState(String suffix) {
         assertThatIllegalStateException().isThrownBy(() -> multiTenant(suffix).validate());
     }
 
     @Test
-    void fixedTenantAndOverrideGoTogether() {
+    void validate_fixedTenantWithoutOverrideOrReverse_throwsIllegalState() {
         EudistackTenancyProperties onlyFixed = new EudistackTenancyProperties();
         onlyFixed.setFixedTenant("cgcom");
         EudistackTenancyProperties onlyOverride = new EudistackTenancyProperties();
@@ -72,7 +72,7 @@ class EudistackTenancyPropertiesTest {
     }
 
     @Test
-    void rejectsAnInvalidFixedTenantOrOverride() {
+    void validate_invalidFixedTenantOrOverride_throwsIllegalState() {
         EudistackTenancyProperties badTenant = singleTenant();
         badTenant.setFixedTenant("CGCOM");
         EudistackTenancyProperties badSchema = singleTenant();
@@ -83,7 +83,7 @@ class EudistackTenancyPropertiesTest {
     }
 
     @Test
-    void keepsTheFilterOrder() {
+    void filterOrder_set_isKept() {
         EudistackTenancyProperties properties = multiTenant("_issuer");
         properties.setFilterOrder(-200);
 

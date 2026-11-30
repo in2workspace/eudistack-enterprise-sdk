@@ -34,7 +34,7 @@ class TenantAwareConnectionTest {
     private final TenantAwareConnection connection = TenantAwareConnection.wrap(delegate, tenancy());
 
     @Test
-    void beginTransactionWithDefinitionAssumesTheTenantAfterBegin() {
+    void beginTransaction_withDefinition_assumesTheTenantAfterBegin() {
         TransactionDefinition definition = mock(TransactionDefinition.class);
         Statement statement = mock(Statement.class);
         Result result = mock(Result.class);
@@ -52,7 +52,7 @@ class TenantAwareConnectionTest {
     }
 
     @Test
-    void anInvalidTenantInTheContextIsRejectedBeforeAnySql() {
+    void beginTransaction_invalidTenantInContext_failsBeforeAnySql() {
         when(delegate.beginTransaction()).thenReturn(Mono.empty());
         when(delegate.rollbackTransaction()).thenReturn(Mono.empty());
         when(delegate.close()).thenReturn(Mono.empty());
@@ -68,7 +68,7 @@ class TenantAwareConnectionTest {
     }
 
     @Test
-    void closesTheDelegateOnlyOnce() {
+    void close_twice_closesTheDelegateOnce() {
         when(delegate.close()).thenReturn(Mono.empty());
 
         StepVerifier.create(Mono.from(connection.close()).then(Mono.from(connection.close()))).verifyComplete();
@@ -77,7 +77,7 @@ class TenantAwareConnectionTest {
     }
 
     @Test
-    void delegatesEverythingElse() {
+    void otherMethods_any_delegateToTheConnection() {
         Batch batch = mock(Batch.class);
         Statement statement = mock(Statement.class);
         ConnectionMetadata metadata = mock(ConnectionMetadata.class);
@@ -117,7 +117,7 @@ class TenantAwareConnectionTest {
     }
 
     @Test
-    void theFactoryWrapsConnectionsAndDisposesThePool() {
+    void create_pool_wrapsConnectionsAndDisposesThePool() {
         ConnectionFactory pool = mock(ConnectionFactory.class, org.mockito.Mockito.withSettings()
                 .extraInterfaces(Disposable.class));
         ConnectionFactoryMetadata metadata = mock(ConnectionFactoryMetadata.class);
@@ -136,7 +136,7 @@ class TenantAwareConnectionTest {
     }
 
     @Test
-    void theContextHelpersReadTheTenant() {
+    void current_contextWithOrWithoutTenant_returnsTheTenantOrEmpty() {
         StepVerifier.create(TenantReactiveContext.runWithTenant("acme", TenantReactiveContext.current()))
                 .expectNext("acme")
                 .verifyComplete();

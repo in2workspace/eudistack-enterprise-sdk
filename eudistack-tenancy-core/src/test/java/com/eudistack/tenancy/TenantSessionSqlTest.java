@@ -12,50 +12,50 @@ class TenantSessionSqlTest {
 
     // EC-01
     @Test
-    void setRoleQuotesTheTenantRole() {
+    void setRole_validSlug_quotesTheTenantRole() {
         assertThat(TenantSessionSql.setRole("acme-1")).isEqualTo("SET LOCAL ROLE \"role_tenant_acme-1\"");
     }
 
     // EC-01
     @Test
-    void setSearchPathQuotesTheSchemaAndKeepsPublic() {
+    void setSearchPath_validSchema_quotesItAndKeepsPublic() {
         assertThat(TenantSessionSql.setSearchPath("acme-1_issuer"))
                 .isEqualTo("SET LOCAL search_path TO \"acme-1_issuer\", public");
     }
 
     @Test
-    void forTenantJoinsBothStatements() {
+    void forTenant_validIdentifiers_joinsBothStatements() {
         assertThat(TenantSessionSql.forTenant("acme", "acme_issuer"))
                 .isEqualTo("SET LOCAL ROLE \"role_tenant_acme\"; SET LOCAL search_path TO \"acme_issuer\", public");
     }
 
     @Test
-    void forTenantValidatesBothIdentifiers() {
+    void forTenant_invalidIdentifier_throwsIllegalArgument() {
         assertThatIllegalArgumentException().isThrownBy(() -> TenantSessionSql.forTenant("Acme", "acme_issuer"));
         assertThatIllegalArgumentException().isThrownBy(() -> TenantSessionSql.forTenant("acme", "acme\"_issuer"));
     }
 
     @Test
-    void publicSearchPathHasNoTenantSchema() {
+    void setPublicSearchPath_always_hasNoTenantSchema() {
         assertThat(TenantSessionSql.setPublicSearchPath()).isEqualTo("SET LOCAL search_path TO public");
     }
 
     // EC-01
     @ParameterizedTest
     @ValueSource(strings = {"Acme", "acme\"", "acme'; RESET ROLE; --"})
-    void setRoleBuildsNoSqlForAnInvalidSlug(String slug) {
+    void setRole_invalidSlug_throwsIllegalArgument(String slug) {
         assertThatIllegalArgumentException().isThrownBy(() -> TenantSessionSql.setRole(slug));
     }
 
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = {"Acme_issuer", "acme\"_issuer", "1acme", "a.b"})
-    void setSearchPathBuildsNoSqlForAnInvalidSchema(String schema) {
+    void setSearchPath_invalidSchema_throwsIllegalArgument(String schema) {
         assertThatIllegalArgumentException().isThrownBy(() -> TenantSessionSql.setSearchPath(schema));
     }
 
     @Test
-    void acceptsAFixedSchema() {
+    void requireSchema_fixedSchema_returnsIt() {
         assertThat(TenantSessionSql.requireSchema("cgcom_adapter")).isEqualTo("cgcom_adapter");
     }
 }
