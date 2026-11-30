@@ -41,10 +41,10 @@ class TenantRequestSupportTest {
     }
 
     @Test
-    void normalise_paddedMixedCase_returnsTrimmedLowerCase() {
-        assertThat(TenantRequestSupport.normalise("  Acme ")).contains("acme");
-        assertThat(TenantRequestSupport.normalise(" ")).isEmpty();
-        assertThat(TenantRequestSupport.normalise(null)).isEmpty();
+    void trimmed_paddedMixedCase_returnsTrimmedKeepingTheCase() {
+        assertThat(TenantRequestSupport.trimmed("  Acme ")).contains("Acme");
+        assertThat(TenantRequestSupport.trimmed(" ")).isEmpty();
+        assertThat(TenantRequestSupport.trimmed(null)).isEmpty();
     }
 
     @ParameterizedTest
@@ -65,7 +65,7 @@ class TenantRequestSupportTest {
     // EC-09, EC-10
     @Test
     void resolve_headerAndHost_usesTheHeader() {
-        TenantResolution resolution = RESOLVER.resolve(multiTenant(), "Acme", "sandbox.eudistack.net");
+        TenantResolution resolution = RESOLVER.resolve(multiTenant(), " acme ", "sandbox.eudistack.net");
 
         assertThat(resolution).isEqualTo(new TenantResolution("acme", TenantResolution.OK));
         assertThat(resolution.isResolved()).isTrue();
@@ -79,7 +79,7 @@ class TenantRequestSupportTest {
 
     // ES-06
     @ParameterizedTest
-    @ValueSource(strings = {"acme\"}", "1acme", "acme.b", "<script>"})
+    @ValueSource(strings = {"acme\"}", "1acme", "acme.b", "<script>", "Acme", "ACME"})
     void resolve_malformedHeader_returnsBadRequest(String header) {
         TenantResolution resolution = RESOLVER.resolve(multiTenant(), header, "sandbox.eudistack.net");
 
@@ -87,6 +87,11 @@ class TenantRequestSupportTest {
     }
 
     // ES-06
+    @Test
+    void resolve_upperCaseHost_isLowerCasedBecauseHostNamesAreCaseInsensitive() {
+        assertThat(RESOLVER.resolve(multiTenant(), null, "SANDBOX.eudistack.net").slug()).isEqualTo("sandbox");
+    }
+
     @Test
     void resolve_malformedHostLabel_returnsBadRequest() {
         assertThat(RESOLVER.resolve(multiTenant(), null, "1acme.eudistack.net").status())

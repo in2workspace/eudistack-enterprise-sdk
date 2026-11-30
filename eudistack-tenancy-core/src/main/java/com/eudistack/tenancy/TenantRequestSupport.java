@@ -53,12 +53,15 @@ public final class TenantRequestSupport {
         return patterns.stream().anyMatch(pattern -> MATCHER.match(pattern, path));
     }
 
-    /** The trimmed, lower-case value, or empty if there is none. */
-    public static Optional<String> normalise(String raw) {
+    /**
+     * The value without surrounding whitespace, or empty if there is none. The case is kept: a tenant slug is
+     * validated as received, so {@code Acme} is a malformed slug, not {@code acme}.
+     */
+    public static Optional<String> trimmed(String raw) {
         if (raw == null || raw.isBlank()) {
             return Optional.empty();
         }
-        return Optional.of(raw.trim().toLowerCase(Locale.ROOT));
+        return Optional.of(raw.trim());
     }
 
     /**
@@ -67,11 +70,12 @@ public final class TenantRequestSupport {
      * an IP address and for a root domain without subdomain ({@code eudistack.net}, {@code localhost}).
      */
     public static Optional<String> hostLabel(String host) {
-        Optional<String> normalised = normalise(host);
-        if (normalised.isEmpty() || normalised.get().startsWith("[")) {
+        // Host names are case-insensitive (RFC 9110 §4.2.3): only the host is lower-cased.
+        Optional<String> trimmed = trimmed(host);
+        if (trimmed.isEmpty() || trimmed.get().startsWith("[")) {
             return Optional.empty();
         }
-        String name = normalised.get();
+        String name = trimmed.get().toLowerCase(Locale.ROOT);
         int colon = name.indexOf(':');
         if (colon >= 0) {
             name = name.substring(0, colon);

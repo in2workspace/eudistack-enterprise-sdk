@@ -48,7 +48,7 @@ class TenantDomainWebFilterTest {
     @Test
     void filter_headerTenant_writesContextAttributeAndMdc() {
         MockServerWebExchange exchange = exchange(MockServerHttpRequest.get("http://localhost/api/credentials")
-                .header("X-Tenant", "Acme"));
+                .header("X-Tenant", " acme "));
         Seen seen = new Seen();
 
         filter(multiTenant()).filter(exchange, seen.chain()).block();
@@ -104,7 +104,7 @@ class TenantDomainWebFilterTest {
 
     // ES-06
     @ParameterizedTest
-    @ValueSource(strings = {"<script>alert(1)</script>", "acme\",\"status\":200", "1acme"})
+    @ValueSource(strings = {"<script>alert(1)</script>", "acme\",\"status\":200", "1acme", "Acme"})
     void filter_malformedTenant_returns400WithoutEcho(String header) {
         MockServerWebExchange exchange = exchange(MockServerHttpRequest.get("http://localhost/api/credentials")
                 .header("X-Tenant", header));

@@ -131,7 +131,7 @@ class TenantDomainFilterTest {
 
     // ES-06
     @ParameterizedTest
-    @ValueSource(strings = {"<script>alert(1)</script>", "acme\",\"status\":200", "1acme"})
+    @ValueSource(strings = {"<script>alert(1)</script>", "acme\",\"status\":200", "1acme", "Acme"})
     void doFilter_malformedTenant_returns400WithoutEcho(String header) throws Exception {
         MockHttpServletRequest request = request("/api/credentials");
         request.addHeader("X-Tenant", header);

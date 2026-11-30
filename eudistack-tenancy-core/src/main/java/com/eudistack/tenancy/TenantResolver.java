@@ -10,7 +10,8 @@ import java.util.function.Predicate;
  *   <li>The slug comes, in this order, from {@code eudistack.tenancy.fixed-tenant}, from {@code X-Tenant}, or from
  *       the first label of the host when it is not an IP address nor a root domain without subdomain. Without slug:
  *       {@code 400}.</li>
- *   <li>A slug that does not match {@link TenantSlug#PATTERN}: {@code 400}.</li>
+ *   <li>A slug that does not match {@link TenantSlug#PATTERN}, as received (only the host label is lower-cased):
+ *       {@code 400}.</li>
  *   <li>With {@code eudistack.tenancy.validate-registry=true} (the default), a slug that does not exist or is not
  *       active in {@code public.tenant_registry}: {@code 404}.</li>
  * </ol>
@@ -38,8 +39,8 @@ public final class TenantResolver {
      * @param host         the raw host of the request, or null
      */
     public TenantResolution resolve(EudistackTenancyProperties properties, String tenantHeader, String host) {
-        Optional<String> candidate = TenantRequestSupport.normalise(properties.getFixedTenant())
-                .or(() -> TenantRequestSupport.normalise(tenantHeader))
+        Optional<String> candidate = TenantRequestSupport.trimmed(properties.getFixedTenant())
+                .or(() -> TenantRequestSupport.trimmed(tenantHeader))
                 .or(() -> TenantRequestSupport.hostLabel(host));
         if (candidate.isEmpty() || !TenantSlug.isValid(candidate.get())) {
             return TenantResolution.rejected(TenantResolution.BAD_REQUEST);
