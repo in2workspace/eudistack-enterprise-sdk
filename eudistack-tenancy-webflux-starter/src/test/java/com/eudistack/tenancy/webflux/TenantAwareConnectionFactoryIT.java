@@ -1,0 +1,257 @@
+package com.eudistack.tenancy.webflux;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.Map;
+
+import com.eudistack.tenancy.EudistackTenancyProperties;
+import com.eudistack.tenancy.TenantSessionSql;
+import com.eudistack.tenancy.testing.TenancyPostgres;
+
+import io.r2dbc.pool.ConnectionPool;
+import io.r2dbc.pool.ConnectionPoolConfiguration;
+import io.r2dbc.spi.Connection;
+import io.r2dbc.spi.ConnectionFactories;
+import io.r2dbc.spi.ConnectionFactory;
+import io.r2dbc.spi.ConnectionFactoryOptions;
+import io.r2dbc.spi.R2dbcException;
+import io.r2dbc.spi.Result;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.r2dbc.connection.R2dbcTransactionManager;
+import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.transaction.reactive.TransactionalOperator;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.test.StepVerifier;
+
+/**
+ * The WebFlux starter against PostgreSQL 17 with the platform roles, through an R2DBC pool of a single connection
+ * logged in as {@code eudistack_app_user} ({@code NOINHERIT}).
+ */
+class TenantAwareConnectionFactoryIT {
+
+    private static final String INSUFFICIENT_PRIVILEGE = "42501";
+
+    private ConnectionPool pool;
+    private TenantAwareConnectionFactory factory;
+    private DatabaseClient client;
+    private TransactionalOperator transactional;
+
+    @BeforeAll
+    static void tenants() {
+        TenancyPostgres.tenant("a", "a_flux");
+        TenancyPostgres.tenant("b", "b_flux");
+        TenancyPostgres.registry(Map.of("a", "active", "b", "active"));
+    }
+
+    @BeforeEach
+    void pool() {
+        pool = new ConnectionPool(ConnectionPoolConfiguration.builder(appUser())
+                .initialSize(1)
+                .maxSize(1)
+                .maxAcquireTime(Duration.ofSeconds(10))
+                .build());
+        EudistackTenancyProperties tenancy = new EudistackTenancyProperties();
+        tenancy.setSchemaSuffix("_flux");
+        factory = new TenantAwareConnectionFactory(pool, tenancy);
+        client = DatabaseClient.create(factory);
+        transactional = TransactionalOperator.create(new R2dbcTransactionManager(factory));
+    }
+
+    @AfterEach
+    void close() {
+        factory.close();
+    }
+
+    // AC-04
+    @Test
+    void aTransactionOfTenantACannotReadNorWriteTheSchemaOfB() {
+        StepVerifier.create(TenantReactiveContext.runWithTenant("a", transactional.transactional(
+                        text("SELECT name FROM item"))))
+                .expectNext("a")
+                .verifyComplete();
+
+        StepVerifier.create(TenantReactiveContext.runWithTenant("a", transactional.transactional(
+                        text("SELECT name FROM b_flux.item"))))
+                .expectErrorSatisfies(e -> assertThat(sqlState(e)).isEqualTo(INSUFFICIENT_PRIVILEGE))
+                .verify();
+
+        StepVerifier.create(TenantReactiveContext.runWithTenant("a", transactional.transactional(
+                        client.sql("INSERT INTO b_flux.item (name) VALUES ('intruder')").fetch().rowsUpdated())))
+                .expectErrorSatisfies(e -> assertThat(sqlState(e)).isEqualTo(INSUFFICIENT_PRIVILEGE))
+                .verify();
+    }
+
+    // AC-06, NFR-2
+    @Test
+    void afterCommitAndAfterRollbackTheConnectionIsThePoolUserAgain() {
+        String pid = text("SELECT pg_backend_pid()::text").block();
+
+        StepVerifier.create(TenantReactiveContext.runWithTenant("a", transactional.transactional(
+                        text("SELECT current_user::text"))))
+                .expectNext("role_tenant_a")
+                .verifyComplete();
+        assertPoolUser(pid);
+
+        StepVerifier.create(TenantReactiveContext.runWithTenant("a", transactional.transactional(
+                        text("SELECT name FROM item").then(Mono.error(new IllegalStateException("undo"))))))
+                .expectErrorMessage("undo")
+                .verify();
+        assertPoolUser(pid);
+    }
+
+    // AC-08
+    @Test
+    void aQueryOutsideATransactionDoesNotAssumeTheRole() {
+        StepVerifier.create(TenantReactiveContext.runWithTenant("a", text("SELECT name FROM a_flux.item")))
+                .expectErrorSatisfies(e -> assertThat(sqlState(e)).isEqualTo(INSUFFICIENT_PRIVILEGE))
+                .verify();
+    }
+
+    // EC-02
+    @Test
+    void withoutTenantATransactionOnlySeesPublic() {
+        StepVerifier.create(transactional.transactional(
+                        text("SELECT count(*)::text FROM tenant_registry")
+                                .zipWith(text("SELECT current_user::text"))
+                                .zipWith(text("SELECT current_setting('search_path')"))))
+                .assertNext(row -> {
+                    assertThat(row.getT1().getT1()).isEqualTo("2");
+                    assertThat(row.getT1().getT2()).isEqualTo(TenantSessionSql.POOL_USER);
+                    assertThat(row.getT2()).isEqualTo("public");
+                })
+                .verifyComplete();
+
+        StepVerifier.create(transactional.transactional(text("SELECT name FROM a_flux.item")))
+                .expectErrorSatisfies(e -> assertThat(sqlState(e)).isEqualTo(INSUFFICIENT_PRIVILEGE))
+                .verify();
+    }
+
+    // EC-04
+    @Test
+    void theSamePhysicalConnectionServesTheNextTenant() {
+        String pid = text("SELECT pg_backend_pid()::text").block();
+
+        StepVerifier.create(TenantReactiveContext.runWithTenant("a", transactional.transactional(
+                        text("SELECT name FROM item"))))
+                .expectNext("a")
+                .verifyComplete();
+        StepVerifier.create(TenantReactiveContext.runWithTenant("b", transactional.transactional(
+                        text("SELECT pg_backend_pid()::text || ':' || (SELECT name FROM item)"))))
+                .expectNext(pid + ":b")
+                .verifyComplete();
+        StepVerifier.create(TenantReactiveContext.runWithTenant("b", transactional.transactional(
+                        text("SELECT name FROM a_flux.item"))))
+                .expectErrorSatisfies(e -> assertThat(sqlState(e)).isEqualTo(INSUFFICIENT_PRIVILEGE))
+                .verify();
+    }
+
+    // EC-05
+    @Test
+    void aJobOutsideAnyRequestEntersThroughRunWithTenant() {
+        Mono<String> job = transactional.transactional(text("SELECT current_user || ':' || (SELECT name FROM item)"));
+
+        StepVerifier.create(TenantReactiveContext.runWithTenant("b", job))
+                .expectNext("role_tenant_b:b")
+                .verifyComplete();
+        StepVerifier.create(TenantReactiveContext.current()).verifyComplete();
+    }
+
+    // ES-01, NFR-2
+    @Test
+    void aFailedSetLocalPropagatesAndThePhysicalConnectionIsNotLentAgain() {
+        String pid = text("SELECT pg_backend_pid()::text").block();
+
+        StepVerifier.create(TenantReactiveContext.runWithTenant("zz", transactional.transactional(
+                        text("SELECT 1::text"))))
+                .expectErrorSatisfies(e -> assertThat(e).hasStackTraceContaining("role_tenant_zz"))
+                .verify();
+
+        String next = text("SELECT pg_backend_pid()::text").block();
+        assertThat(next).isNotEqualTo(pid);
+        assertPoolUser(next);
+    }
+
+    // NFR-1
+    @Test
+    void bothSetLocalTakeLessThanOneMillisecond() {
+        String sql = TenantSessionSql.forTenant("a", "a_flux");
+        int iterations = 200;
+        long[] nanos;
+        Connection connection = Mono.from(appUser().create()).block();
+        try {
+            Mono.from(connection.beginTransaction()).block();
+            for (int i = 0; i < 20; i++) {
+                execute(connection, sql).block();
+            }
+            // Each execution is timed inside the reactive chain, as a service runs it, without blocking the test
+            // thread between executions (a block per execution adds a thread hand-off that is not the SET LOCAL).
+            nanos = Flux.range(0, iterations)
+                    .concatMap(i -> Mono.fromSupplier(System::nanoTime)
+                            .flatMap(start -> execute(connection, sql)
+                                    .then(Mono.fromSupplier(() -> System.nanoTime() - start))))
+                    .collectList()
+                    .block()
+                    .stream().mapToLong(Long::longValue).toArray();
+            Mono.from(connection.rollbackTransaction()).block();
+        } finally {
+            Mono.from(connection.close()).block();
+        }
+        Arrays.sort(nanos);
+        long median = nanos[iterations / 2];
+        System.out.printf("NFR-1 R2DBC: median %d µs, p95 %d µs%n", median / 1_000, nanos[iterations * 95 / 100] / 1_000);
+
+        // Design §5.6: if the container does not reach the threshold, the test marks it (aborted, not passed) instead
+        // of failing the build. CI on native Linux is the reference measure.
+        assumeTrue(median < 1_000_000L, () -> "NFR-1 NOT MET in this environment: median of SET LOCAL ROLE + "
+                + "SET LOCAL search_path is " + median / 1_000 + " µs (threshold 1000 µs)");
+    }
+
+    @Test
+    void theRegistryReadsTheActiveTenantsAsThePoolUser() {
+        StepVerifier.create(new R2dbcActiveTenantRegistry(factory).activeTenants())
+                .assertNext(slugs -> assertThat(slugs).contains("a", "b").doesNotContain("zz"))
+                .verifyComplete();
+    }
+
+    private void assertPoolUser(String expectedPid) {
+        StepVerifier.create(text("SELECT pg_backend_pid()::text || '|' || current_user || '|'"
+                        + " || current_setting('search_path')"))
+                .expectNext(expectedPid + "|" + TenantSessionSql.POOL_USER + "|\"$user\", public")
+                .verifyComplete();
+    }
+
+    private Mono<String> text(String sql) {
+        return client.sql(sql).map(row -> row.get(0, String.class)).one();
+    }
+
+    private static Mono<Void> execute(Connection connection, String sql) {
+        return Flux.from(connection.createStatement(sql).execute()).flatMap(Result::getRowsUpdated).then();
+    }
+
+    private static String sqlState(Throwable error) {
+        for (Throwable e = error; e != null; e = e.getCause()) {
+            if (e instanceof R2dbcException r2dbc) {
+                return r2dbc.getSqlState();
+            }
+        }
+        return null;
+    }
+
+    private static ConnectionFactory appUser() {
+        return ConnectionFactories.get(ConnectionFactoryOptions.builder()
+                .option(ConnectionFactoryOptions.DRIVER, "postgresql")
+                .option(ConnectionFactoryOptions.HOST, TenancyPostgres.host())
+                .option(ConnectionFactoryOptions.PORT, TenancyPostgres.port())
+                .option(ConnectionFactoryOptions.DATABASE, TenancyPostgres.database())
+                .option(ConnectionFactoryOptions.USER, TenancyPostgres.APP_USER)
+                .option(ConnectionFactoryOptions.PASSWORD, TenancyPostgres.APP_PASSWORD)
+                .build());
+    }
+}
