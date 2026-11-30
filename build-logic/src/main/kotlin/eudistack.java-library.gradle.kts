@@ -41,6 +41,9 @@ tasks.withType<JavaCompile>().configureEach {
 checkstyle {
     toolVersion = version("checkstyle")
     configFile = rootProject.file("config/checkstyle/checkstyle.xml")
+    configProperties = mapOf(
+        "org.checkstyle.google.suppressionfilter.config" to rootProject.file("config/checkstyle/suppressions.xml").path,
+    )
     maxWarnings = 0
 }
 
