@@ -61,24 +61,35 @@ public class TenantSchemaFlywayMigrator implements ApplicationRunner, Ordered {
         for (Map.Entry<String, String> tenant : tenantSchemas(url, user, password).entrySet()) {
             String slug = tenant.getKey();
             String schema = tenant.getValue();
-            migrate(url, user, password, schema);
             try (Connection connection = DriverManager.getConnection(url, user, password)) {
-                grantTenantRole(connection, slug, schema);
+                // Checked before migrating, so a missing role does not leave the schema migrated but not granted.
+                requireRoleOfPoolUser(connection, TenantSlug.roleName(slug));
+                migrate(url, user, password, schema);
+                grantTenantRole(connection, slug, schema, flywayProperties.getTable());
             }
             LOG.info("Tenant schema {} migrated and granted to {}", schema, TenantSlug.roleName(slug));
         }
     }
 
+    /** {@link #grantTenantRole(Connection, String, String, String)} with Flyway's default history table. */
+    static void grantTenantRole(Connection connection, String slug, String schema) throws SQLException {
+        grantTenantRole(connection, slug, schema, "flyway_schema_history");
+    }
+
     /**
      * Grants {@code role_tenant_<slug>} usage of the schema, DML on its tables and sequences, and the same on the
-     * objects that the connected user creates later. Every statement can run again with the same result.
+     * objects that the connected user creates later, except the Flyway history table: the tenant role must not be
+     * able to rewrite which migrations ran. Every statement can run again with the same result.
      *
-     * @throws IllegalStateException if the role does not exist or the pool user is not a member of it
-     * @throws SQLException          if PostgreSQL rejects a grant; nothing is swallowed
+     * @throws IllegalStateException    if the role does not exist or the pool user is not a member of it
+     * @throws IllegalArgumentException if the schema or the history table is not a valid identifier
+     * @throws SQLException             if PostgreSQL rejects a grant; nothing is swallowed
      */
-    static void grantTenantRole(Connection connection, String slug, String schema) throws SQLException {
+    static void grantTenantRole(Connection connection, String slug, String schema, String historyTable)
+            throws SQLException {
         String role = TenantSlug.roleName(slug);
         TenantSessionSql.requireSchema(schema);
+        TenantSessionSql.requireSchema(historyTable);
         requireRoleOfPoolUser(connection, role);
 
         String quotedRole = TenantSessionSql.quote(role);
@@ -90,7 +101,9 @@ public class TenantSchemaFlywayMigrator implements ApplicationRunner, Ordered {
                 "ALTER DEFAULT PRIVILEGES IN SCHEMA " + quotedSchema
                         + " GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO " + quotedRole,
                 "ALTER DEFAULT PRIVILEGES IN SCHEMA " + quotedSchema
-                        + " GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO " + quotedRole);
+                        + " GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO " + quotedRole,
+                "REVOKE ALL ON TABLE " + quotedSchema + "." + TenantSessionSql.quote(historyTable)
+                        + " FROM " + quotedRole);
         try (Statement statement = connection.createStatement()) {
             for (String grant : grants) {
                 statement.execute(grant);

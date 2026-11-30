@@ -35,7 +35,7 @@ class TenantSchemaFlywayMigratorIT {
 
     // AC-09
     @Test
-    void run_twice_leavesTheSamePrivileges() throws Exception {
+    void run_twice_leavesTheSamePrivilegesAndNoneOnTheHistory() throws Exception {
         TenancyPostgres.tenantRole("a", true);
         TenancyPostgres.registry(Map.of("a", "active"));
         TenantSchemaFlywayMigrator migrator = migrator(multiTenant());
@@ -51,6 +51,9 @@ class TenantSchemaFlywayMigratorIT {
                 .contains("r|item|").contains("r|note|").contains("role_tenant_a=arwd/")
                 .contains("S|item_id_seq|").contains("role_tenant_a=rwU/")
                 .contains("default:r").contains("default:S");
+        // W5: the tenant role cannot rewrite which migrations ran.
+        assertThat(afterFirst).filteredOn(line -> line.startsWith("r|flyway_schema_history|"))
+                .singleElement().asString().doesNotContain("role_tenant_a");
     }
 
     // AC-09
@@ -122,7 +125,7 @@ class TenantSchemaFlywayMigratorIT {
 
     // ES-03
     @Test
-    void run_tenantRoleMissing_failsAndDoesNotCreateIt() throws Exception {
+    void run_tenantRoleMissing_failsBeforeMigratingAndDoesNotCreateIt() throws Exception {
         TenancyPostgres.registry(Map.of("d", "active"));
         TenantSchemaFlywayMigrator migrator = migrator(multiTenant());
 
@@ -131,6 +134,7 @@ class TenantSchemaFlywayMigratorIT {
                 .withMessageContaining("role_tenant_d")
                 .withMessageContaining("does not exist");
         assertThat(roleExists("role_tenant_d")).isFalse();
+        assertThat(schemaOwner("d_mig")).isNull();
     }
 
     // ES-03
