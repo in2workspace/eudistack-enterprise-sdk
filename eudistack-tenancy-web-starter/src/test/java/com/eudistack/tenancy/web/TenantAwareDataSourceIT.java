@@ -208,6 +208,37 @@ class TenantAwareDataSourceIT {
         });
     }
 
+    // B1: one transaction cannot carry the work of two tenants
+    @Test
+    void prepareStatement_otherTenantInTheSameTransaction_throwsBeforeReachingTheDatabase() {
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        TransactionTemplate transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+            TenantContext.runWithTenant("a", () ->
+                    assertThat(jdbc.queryForObject("SELECT name FROM item", String.class)).isEqualTo("a"));
+            TenantContext.runWithTenant("b", () -> jdbc.queryForObject("SELECT name FROM item", String.class));
+        }))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("'a'").hasMessageContaining("'b'");
+        // Only the SET LOCAL of the first tenant reached the database; nothing ran as tenant b.
+        assertThat(trace).containsExactly(TenantSessionSql.forTenant("a", "a_web"));
+    }
+
+    // B1: a transaction that began without tenant cannot take one later
+    @Test
+    void prepareStatement_tenantAfterAStatementWithoutTenant_throws() {
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        TransactionTemplate transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+            jdbc.queryForObject("SELECT count(*) FROM tenant_registry", Integer.class);
+            TenantContext.runWithTenant("a", () -> jdbc.queryForObject("SELECT name FROM item", String.class));
+        }))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("'none'");
+    }
+
     // ES-02, NFR-2
     @Test
     void prepareStatement_setLocalFails_throwsAndThePhysicalConnectionIsEvicted() throws Exception {

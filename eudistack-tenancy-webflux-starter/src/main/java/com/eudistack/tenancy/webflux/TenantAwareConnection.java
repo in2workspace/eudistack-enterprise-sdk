@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.eudistack.tenancy.EudistackTenancyProperties;
 import com.eudistack.tenancy.TenantSessionSql;
+import com.eudistack.tenancy.TenantTransactions;
 
 import io.r2dbc.spi.Batch;
 import io.r2dbc.spi.Connection;
@@ -26,13 +27,21 @@ import reactor.core.publisher.Mono;
  * {@code SET LOCAL search_path}; without tenant only {@code SET LOCAL search_path TO public}. The tenant is read
  * when the transaction begins, not when the connection is taken from the pool. If the {@code SET LOCAL} fails, the
  * transaction is rolled back, the physical connection is closed so the pool discards it, the pooled connection is
- * released and the error propagates. Every other method goes to the delegate unchanged.
+ * released and the error propagates.
+ *
+ * <p>A transaction keeps the tenant it began with: every statement and batch of the transaction checks, when it
+ * executes, that the subscriber's context still has that tenant, and fails with {@link IllegalStateException} before
+ * reaching the database if not. Outside a transaction nothing is checked (the pool user cannot read business tables).
+ * Every other method goes to the delegate unchanged.
  */
 final class TenantAwareConnection implements Connection, Wrapped<Connection> {
 
     private final Connection delegate;
     private final EudistackTenancyProperties tenancy;
     private final AtomicBoolean closed = new AtomicBoolean();
+
+    /** The tenant the open transaction assumed ({@code ""} for none), or null outside a transaction. */
+    private volatile String appliedTenant;
 
     private TenantAwareConnection(Connection delegate, EudistackTenancyProperties tenancy) {
         this.delegate = delegate;
@@ -61,7 +70,7 @@ final class TenantAwareConnection implements Connection, Wrapped<Connection> {
                     : TenantSessionSql.forTenant(tenant, tenancy.schemaFor(tenant));
             return Flux.from(delegate.createStatement(sql).execute())
                     .flatMap(Result::getRowsUpdated)
-                    .then();
+                    .then(Mono.<Void>fromRunnable(() -> appliedTenant = tenant));
         }).onErrorResume(error -> discard().then(Mono.error(error)));
     }
 
@@ -87,17 +96,32 @@ final class TenantAwareConnection implements Connection, Wrapped<Connection> {
     /** Releases the delegate once; a second close, for example by the transaction manager, does nothing. */
     @Override
     public Publisher<Void> close() {
-        return Mono.defer(() -> closed.compareAndSet(false, true) ? Mono.from(delegate.close()) : Mono.empty());
+        return Mono.defer(() -> {
+            appliedTenant = null;
+            return closed.compareAndSet(false, true) ? Mono.from(delegate.close()) : Mono.empty();
+        });
     }
 
     @Override
     public Publisher<Void> commitTransaction() {
-        return delegate.commitTransaction();
+        return Mono.from(delegate.commitTransaction()).doFinally(signal -> appliedTenant = null);
     }
 
     @Override
     public Batch createBatch() {
-        return delegate.createBatch();
+        return new GuardedBatch(delegate.createBatch());
+    }
+
+    /** Executes the publisher only if the context still has the tenant of the open transaction. */
+    private <T> Flux<T> guarded(Publisher<T> execution) {
+        return Flux.deferContextual(context -> {
+            String applied = appliedTenant;
+            String current = TenantReactiveContext.currentOrEmpty(context);
+            if (applied != null && !applied.equals(current)) {
+                return Flux.error(TenantTransactions.mismatch(applied, current));
+            }
+            return Flux.from(execution);
+        });
     }
 
     @Override
@@ -107,7 +131,7 @@ final class TenantAwareConnection implements Connection, Wrapped<Connection> {
 
     @Override
     public Statement createStatement(String sql) {
-        return delegate.createStatement(sql);
+        return new GuardedStatement(delegate.createStatement(sql));
     }
 
     @Override
@@ -132,7 +156,7 @@ final class TenantAwareConnection implements Connection, Wrapped<Connection> {
 
     @Override
     public Publisher<Void> rollbackTransaction() {
-        return delegate.rollbackTransaction();
+        return Mono.from(delegate.rollbackTransaction()).doFinally(signal -> appliedTenant = null);
     }
 
     @Override
@@ -168,5 +192,93 @@ final class TenantAwareConnection implements Connection, Wrapped<Connection> {
     @Override
     public Connection unwrap() {
         return delegate;
+    }
+
+    /** A statement whose execution is checked against the tenant of the open transaction. */
+    private final class GuardedStatement implements Statement, Wrapped<Statement> {
+
+        private final Statement statement;
+
+        GuardedStatement(Statement statement) {
+            this.statement = statement;
+        }
+
+        @Override
+        public Statement add() {
+            statement.add();
+            return this;
+        }
+
+        @Override
+        public Statement bind(int index, Object value) {
+            statement.bind(index, value);
+            return this;
+        }
+
+        @Override
+        public Statement bind(String name, Object value) {
+            statement.bind(name, value);
+            return this;
+        }
+
+        @Override
+        public Statement bindNull(int index, Class<?> type) {
+            statement.bindNull(index, type);
+            return this;
+        }
+
+        @Override
+        public Statement bindNull(String name, Class<?> type) {
+            statement.bindNull(name, type);
+            return this;
+        }
+
+        @Override
+        public Statement returnGeneratedValues(String... columns) {
+            statement.returnGeneratedValues(columns);
+            return this;
+        }
+
+        @Override
+        public Statement fetchSize(int rows) {
+            statement.fetchSize(rows);
+            return this;
+        }
+
+        @Override
+        public Publisher<? extends Result> execute() {
+            return guarded(Flux.defer(statement::execute));
+        }
+
+        @Override
+        public Statement unwrap() {
+            return statement;
+        }
+    }
+
+    /** A batch whose execution is checked against the tenant of the open transaction. */
+    private final class GuardedBatch implements Batch, Wrapped<Batch> {
+
+        private final Batch batch;
+
+        GuardedBatch(Batch batch) {
+            this.batch = batch;
+        }
+
+        @Override
+        public Batch add(String sql) {
+            batch.add(sql);
+            return this;
+        }
+
+        @Override
+        public Publisher<? extends Result> execute() {
+            return guarded(Flux.defer(batch::execute));
+        }
+
+        @Override
+        public Batch unwrap() {
+            return batch;
+        }
     }
 }

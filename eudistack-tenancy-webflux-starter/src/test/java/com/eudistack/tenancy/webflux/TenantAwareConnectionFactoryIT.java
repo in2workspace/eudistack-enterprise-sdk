@@ -163,6 +163,40 @@ class TenantAwareConnectionFactoryIT {
         StepVerifier.create(TenantReactiveContext.current()).verifyComplete();
     }
 
+    // B1: one transaction cannot carry the work of two tenants
+    @Test
+    void execute_otherTenantInTheSameTransaction_failsAndRollsBack() {
+        String pid = text("SELECT pg_backend_pid()::text").block();
+        Mono<String> work = client.sql("INSERT INTO item (name) VALUES ('from-a')").fetch().rowsUpdated()
+                .then(TenantReactiveContext.runWithTenant("b", text("SELECT name FROM item")));
+
+        StepVerifier.create(TenantReactiveContext.runWithTenant("a", transactional.transactional(work)))
+                .expectErrorSatisfies(e -> assertThat(e)
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("'a'").hasMessageContaining("'b'"))
+                .verify();
+
+        // The insert of tenant a was rolled back and the connection is the pool user again.
+        StepVerifier.create(TenantReactiveContext.runWithTenant("a", transactional.transactional(
+                        text("SELECT count(*)::text FROM item WHERE name = 'from-a'"))))
+                .expectNext("0")
+                .verifyComplete();
+        assertPoolUser(pid);
+    }
+
+    // B1: a transaction that began without tenant cannot take one later
+    @Test
+    void execute_tenantInsideATransactionWithoutTenant_fails() {
+        Mono<String> work = text("SELECT count(*)::text FROM tenant_registry")
+                .then(TenantReactiveContext.runWithTenant("a", text("SELECT name FROM item")));
+
+        StepVerifier.create(transactional.transactional(work))
+                .expectErrorSatisfies(e -> assertThat(e)
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("'none'"))
+                .verify();
+    }
+
     // ES-01, NFR-2
     @Test
     void beginTransaction_setLocalFails_propagatesAndThePhysicalConnectionIsDiscarded() {

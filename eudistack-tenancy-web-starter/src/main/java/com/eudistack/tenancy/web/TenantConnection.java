@@ -12,6 +12,7 @@ import java.util.Set;
 
 import com.eudistack.tenancy.EudistackTenancyProperties;
 import com.eudistack.tenancy.TenantSessionSql;
+import com.eudistack.tenancy.TenantTransactions;
 
 /**
  * A pooled connection that assumes the tenant role inside each transaction.
@@ -20,6 +21,10 @@ import com.eudistack.tenancy.TenantSessionSql;
  * transaction has not assumed the role yet, run {@code SET LOCAL ROLE} and {@code SET LOCAL search_path} on the
  * delegate first. Without tenant only {@code SET LOCAL search_path TO public} (EUD-378, assumption S-3).
  * {@code commit}, {@code rollback}, a change of autocommit and {@code close} end the transaction and forget it.
+ *
+ * <p>A transaction keeps the tenant it began with. If a later statement of the same transaction runs with another
+ * tenant in {@link TenantContext}, or with none, it fails with {@link IllegalStateException} before reaching the
+ * database: a transaction opened outside {@code runWithTenant} cannot carry the work of several tenants.
  *
  * <p>If a {@code SET LOCAL} fails, the transaction is rolled back and the physical connection is aborted, so the pool
  * discards it instead of lending it again.
@@ -32,7 +37,8 @@ final class TenantConnection implements InvocationHandler {
 
     private final Connection delegate;
     private final EudistackTenancyProperties tenancy;
-    private boolean applied;
+    /** The tenant this transaction assumed; empty for a transaction without tenant; null if none assumed yet. */
+    private Optional<String> appliedTenant;
 
     private TenantConnection(Connection delegate, EudistackTenancyProperties tenancy) {
         this.delegate = delegate;
@@ -63,15 +69,15 @@ final class TenantConnection implements InvocationHandler {
                 boolean before = delegate.getAutoCommit();
                 Object result = forward(method, args);
                 if (before != (Boolean) args[0]) {
-                    applied = false;
+                    appliedTenant = null;
                 }
                 return result;
             case "commit", "close":
-                applied = false;
+                appliedTenant = null;
                 return forward(method, args);
             case "rollback":
                 if (arity == 0) {
-                    applied = false;
+                    appliedTenant = null;
                 }
                 return forward(method, args);
             default:
@@ -83,17 +89,22 @@ final class TenantConnection implements InvocationHandler {
     }
 
     private void applyTenant() throws SQLException {
-        if (applied || delegate.getAutoCommit()) {
+        if (delegate.getAutoCommit()) {
             return;
         }
         Optional<String> tenant = TenantContext.current();
+        if (appliedTenant != null) {
+            TenantTransactions.requireSameTenant(appliedTenant.orElse(TenantTransactions.NO_TENANT),
+                    tenant.orElse(TenantTransactions.NO_TENANT));
+            return;
+        }
         try (Statement statement = delegate.createStatement()) {
             if (tenant.isPresent()) {
                 statement.execute(TenantSessionSql.forTenant(tenant.get(), tenancy.schemaFor(tenant.get())));
             } else {
                 statement.execute(TenantSessionSql.setPublicSearchPath());
             }
-            applied = true;
+            appliedTenant = tenant;
         } catch (SQLException e) {
             discard(e);
             throw e;

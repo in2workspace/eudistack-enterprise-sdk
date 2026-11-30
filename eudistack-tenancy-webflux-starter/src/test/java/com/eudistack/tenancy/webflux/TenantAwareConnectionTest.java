@@ -99,9 +99,9 @@ class TenantAwareConnectionTest {
         when(delegate.validate(ValidationDepth.LOCAL)).thenReturn(Mono.just(true));
 
         assertThat(connection.commitTransaction()).isNotNull();
-        assertThat(connection.createBatch()).isSameAs(batch);
+        assertThat(((io.r2dbc.spi.Wrapped<?>) connection.createBatch()).unwrap()).isSameAs(batch);
         assertThat(connection.createSavepoint("s")).isNotNull();
-        assertThat(connection.createStatement("SELECT 1")).isSameAs(statement);
+        assertThat(((io.r2dbc.spi.Wrapped<?>) connection.createStatement("SELECT 1")).unwrap()).isSameAs(statement);
         assertThat(connection.isAutoCommit()).isTrue();
         assertThat(connection.getMetadata()).isSameAs(metadata);
         assertThat(connection.getTransactionIsolationLevel()).isEqualTo(IsolationLevel.READ_COMMITTED);
@@ -114,6 +114,88 @@ class TenantAwareConnectionTest {
         assertThat(connection.setTransactionIsolationLevel(IsolationLevel.SERIALIZABLE)).isNotNull();
         StepVerifier.create(connection.validate(ValidationDepth.LOCAL)).expectNext(true).verifyComplete();
         assertThat(connection.unwrap()).isSameAs(delegate);
+    }
+
+    // B1
+    @Test
+    void execute_otherTenantThanTheTransaction_failsWithoutReachingTheDelegate() {
+        Statement setLocal = mock(Statement.class);
+        Statement business = mock(Statement.class);
+        Result result = mock(Result.class);
+        when(delegate.beginTransaction()).thenReturn(Mono.empty());
+        when(delegate.createStatement(anyString())).thenReturn(setLocal);
+        when(delegate.createStatement("SELECT 1")).thenReturn(business);
+        when(setLocal.execute()).thenAnswer(invocation -> Flux.just(result));
+        when(result.getRowsUpdated()).thenReturn(Mono.just(0L));
+        when(delegate.commitTransaction()).thenReturn(Mono.empty());
+
+        StepVerifier.create(TenantReactiveContext.runWithTenant("acme", Mono.from(connection.beginTransaction())))
+                .verifyComplete();
+        StepVerifier.create(TenantReactiveContext.runWithTenant("other",
+                        Flux.from(connection.createStatement("SELECT 1").execute()).then()))
+                .expectErrorSatisfies(e -> assertThat(e).isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("'acme'").hasMessageContaining("'other'"))
+                .verify();
+        verify(business, never()).execute();
+
+        // After the commit there is no open transaction: nothing is checked any more.
+        when(business.execute()).thenAnswer(invocation -> Flux.just(result));
+        StepVerifier.create(Mono.from(connection.commitTransaction())).verifyComplete();
+        StepVerifier.create(TenantReactiveContext.runWithTenant("other",
+                        Flux.from(connection.createStatement("SELECT 1").execute()).then()))
+                .verifyComplete();
+    }
+
+    @Test
+    void createStatement_fluentCalls_goToTheDelegateAndReturnTheWrapper() {
+        Statement statement = mock(Statement.class);
+        Batch batch = mock(Batch.class);
+        Result result = mock(Result.class);
+        when(delegate.createStatement("SELECT $1")).thenReturn(statement);
+        when(delegate.createBatch()).thenReturn(batch);
+        when(batch.execute()).thenAnswer(invocation -> Flux.just(result));
+
+        Statement wrapped = connection.createStatement("SELECT $1");
+        assertThat(wrapped.bind(0, "x")).isSameAs(wrapped);
+        assertThat(wrapped.bind("$1", "x")).isSameAs(wrapped);
+        assertThat(wrapped.bindNull(0, String.class)).isSameAs(wrapped);
+        assertThat(wrapped.bindNull("$1", String.class)).isSameAs(wrapped);
+        assertThat(wrapped.add()).isSameAs(wrapped);
+        assertThat(wrapped.returnGeneratedValues("id")).isSameAs(wrapped);
+        assertThat(wrapped.fetchSize(10)).isSameAs(wrapped);
+        verify(statement).bind(0, "x");
+        verify(statement).bind("$1", "x");
+        verify(statement).bindNull(0, String.class);
+        verify(statement).bindNull("$1", String.class);
+        verify(statement).add();
+        verify(statement).returnGeneratedValues("id");
+        verify(statement).fetchSize(10);
+
+        Batch wrappedBatch = connection.createBatch();
+        assertThat(wrappedBatch.add("SELECT 1")).isSameAs(wrappedBatch);
+        verify(batch).add("SELECT 1");
+        StepVerifier.create(Flux.from(wrappedBatch.execute()).cast(Result.class)).expectNext(result).verifyComplete();
+    }
+
+    @Test
+    void rollbackTransaction_openTransaction_endsTheTenantCheck() {
+        Statement setLocal = mock(Statement.class);
+        Statement business = mock(Statement.class);
+        Result result = mock(Result.class);
+        when(delegate.beginTransaction()).thenReturn(Mono.empty());
+        when(delegate.createStatement(anyString())).thenReturn(setLocal);
+        when(delegate.createStatement("SELECT 1")).thenReturn(business);
+        when(setLocal.execute()).thenAnswer(invocation -> Flux.just(result));
+        when(business.execute()).thenAnswer(invocation -> Flux.just(result));
+        when(result.getRowsUpdated()).thenReturn(Mono.just(0L));
+        when(delegate.rollbackTransaction()).thenReturn(Mono.empty());
+
+        StepVerifier.create(Mono.from(connection.beginTransaction())).verifyComplete();
+        StepVerifier.create(Mono.from(connection.rollbackTransaction())).verifyComplete();
+
+        StepVerifier.create(TenantReactiveContext.runWithTenant("acme",
+                        Flux.from(connection.createStatement("SELECT 1").execute()).then()))
+                .verifyComplete();
     }
 
     @Test
