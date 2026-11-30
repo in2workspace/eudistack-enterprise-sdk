@@ -32,6 +32,19 @@ dependencies {
 }
 ```
 
+## Configuración
+
+| Propiedad | Quién la pone | Valor |
+|-----------|---------------|-------|
+| `eudistack.tenancy.schema-suffix` | Servicio multitenant | `_issuer`, `_business_wallet`, `_verifier`, `_issuance_portal` |
+| `eudistack.tenancy.fixed-tenant` | Servicio de un solo tenant, junto con `schema-override` | Slug del tenant, por ejemplo `cgcom` |
+| `eudistack.tenancy.schema-override` | Servicio de un solo tenant, junto con `fixed-tenant` | Esquema fijo, por ejemplo `cgcom_adapter` |
+| `eudistack.tenancy.filter-order` | Opcional | Orden del filtro de tenant. Por defecto `Ordered.HIGHEST_PRECEDENCE + 10`, antes de Spring Security |
+| `spring.flyway.url`, `user` y `password` | Todos | El usuario de Flyway (`eudistack_flyway_user`), no el del pool |
+| `spring.flyway.locations` | Todos | Migraciones de los esquemas de tenant, por ejemplo `classpath:db/tenant` |
+
+Toda lectura o escritura de negocio va dentro de una transacción: fuera de ella el pool no asume el rol y PostgreSQL la rechaza. Un trabajo sin petición abre `TenantContext.runWithTenant(slug, ...)` (Servlet) o `TenantReactiveContext.runWithTenant(slug, ...)` (WebFlux) y dentro abre la transacción.
+
 ## Desarrollo
 
 | Tarea | Comando |
