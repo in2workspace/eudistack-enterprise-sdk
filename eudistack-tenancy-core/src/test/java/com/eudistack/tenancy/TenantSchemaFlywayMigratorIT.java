@@ -1,0 +1,226 @@
+package com.eudistack.tenancy;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import com.eudistack.tenancy.testing.TenancyPostgres;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.DefaultApplicationArguments;
+import org.springframework.boot.autoconfigure.flyway.FlywayProperties;
+
+class TenantSchemaFlywayMigratorIT {
+
+    private static final String SUFFIX = "_mig";
+
+    @BeforeEach
+    void cleanDatabase() {
+        TenancyPostgres.superuser("""
+                DROP SCHEMA IF EXISTS a_mig, c_mig, d_mig, e_mig, zz_mig, cgcom_adapter CASCADE;
+                """);
+        TenancyPostgres.registry(Map.of());
+    }
+
+    // AC-09
+    @Test
+    void runningTwiceLeavesTheSamePrivileges() throws Exception {
+        TenancyPostgres.tenantRole("a", true);
+        TenancyPostgres.registry(Map.of("a", "active"));
+        TenantSchemaFlywayMigrator migrator = migrator(multiTenant());
+
+        migrator.run(new DefaultApplicationArguments());
+        List<String> afterFirst = privileges("a_mig");
+        migrator.run(new DefaultApplicationArguments());
+        List<String> afterSecond = privileges("a_mig");
+
+        assertThat(afterSecond).isEqualTo(afterFirst);
+        assertThat(String.join("\n", afterFirst))
+                .contains("schema|a_mig|").contains("role_tenant_a=U/")
+                .contains("r|item|").contains("r|note|").contains("role_tenant_a=arwd/")
+                .contains("S|item_id_seq|").contains("role_tenant_a=rwU/")
+                .contains("default:r").contains("default:S");
+    }
+
+    // AC-09
+    @Test
+    void theTenantRoleCanReadAndWriteTheMigratedTables() throws Exception {
+        TenancyPostgres.tenantRole("a", true);
+        TenancyPostgres.registry(Map.of("a", "active"));
+
+        migrator(multiTenant()).run(new DefaultApplicationArguments());
+
+        try (Connection connection = TenancyPostgres.appConnection()) {
+            connection.setAutoCommit(false);
+            try (Statement statement = connection.createStatement()) {
+                statement.execute(TenantSessionSql.setRole("a"));
+                statement.execute(TenantSessionSql.setSearchPath("a_mig"));
+                statement.executeUpdate("INSERT INTO item (name) VALUES ('x')");
+                statement.executeUpdate("INSERT INTO note (body) VALUES ('y')");
+                try (ResultSet result = statement.executeQuery("SELECT count(*) FROM item")) {
+                    result.next();
+                    assertThat(result.getInt(1)).isEqualTo(1);
+                }
+            }
+            connection.commit();
+        }
+    }
+
+    // EC-08
+    @Test
+    void migratesOnlyActiveTenantsAsTheFlywayUser() throws Exception {
+        TenancyPostgres.tenantRole("a", true);
+        TenancyPostgres.tenantRole("c", true);
+        TenancyPostgres.registry(Map.of("a", "active", "c", "inactive"));
+
+        migrator(multiTenant()).run(new DefaultApplicationArguments());
+
+        assertThat(schemaOwner("a_mig")).isEqualTo(TenancyPostgres.FLYWAY_USER);
+        assertThat(tableOwner("a_mig", "item")).isEqualTo(TenancyPostgres.FLYWAY_USER);
+        assertThat(schemaOwner("c_mig")).isNull();
+    }
+
+    // EC-08
+    @Test
+    void withoutActiveTenantsMigratesNothing() throws Exception {
+        migrator(multiTenant()).run(new DefaultApplicationArguments());
+
+        assertThat(schemaOwner("a_mig")).isNull();
+    }
+
+    // EC-07
+    @Test
+    void singleTenantMigratesOnlyItsFixedSchemaWithoutReadingTheRegistry() throws Exception {
+        TenancyPostgres.tenantRole("cgcom", true);
+        // An active tenant without role: reading the registry would make the run fail.
+        TenancyPostgres.registry(Map.of("zz", "active"));
+        EudistackTenancyProperties tenancy = new EudistackTenancyProperties();
+        tenancy.setFixedTenant("cgcom");
+        tenancy.setSchemaOverride("cgcom_adapter");
+
+        migrator(tenancy).run(new DefaultApplicationArguments());
+
+        assertThat(schemaOwner("cgcom_adapter")).isEqualTo(TenancyPostgres.FLYWAY_USER);
+        assertThat(String.join("\n", privileges("cgcom_adapter"))).contains("role_tenant_cgcom=arwd/");
+        assertThat(schemaOwner("zz_mig")).isNull();
+    }
+
+    // ES-03
+    @Test
+    void failsWhenTheTenantRoleDoesNotExistAndDoesNotCreateIt() throws Exception {
+        TenancyPostgres.registry(Map.of("d", "active"));
+        TenantSchemaFlywayMigrator migrator = migrator(multiTenant());
+
+        assertThatIllegalStateException()
+                .isThrownBy(() -> migrator.run(new DefaultApplicationArguments()))
+                .withMessageContaining("role_tenant_d")
+                .withMessageContaining("does not exist");
+        assertThat(roleExists("role_tenant_d")).isFalse();
+    }
+
+    // ES-03
+    @Test
+    void failsWhenThePoolUserIsNotAMemberOfTheTenantRoleAndDoesNotGrantIt() throws Exception {
+        TenancyPostgres.tenantRole("e", false);
+        TenancyPostgres.registry(Map.of("e", "active"));
+        TenantSchemaFlywayMigrator migrator = migrator(multiTenant());
+
+        assertThatIllegalStateException()
+                .isThrownBy(() -> migrator.run(new DefaultApplicationArguments()))
+                .withMessageContaining("role_tenant_e")
+                .withMessageContaining("is not a member");
+        assertThat(isMember("role_tenant_e")).isFalse();
+    }
+
+    private static TenantSchemaFlywayMigrator migrator(EudistackTenancyProperties tenancy) {
+        FlywayProperties flyway = new FlywayProperties();
+        flyway.setUrl(TenancyPostgres.jdbcUrl());
+        flyway.setUser(TenancyPostgres.FLYWAY_USER);
+        flyway.setPassword(TenancyPostgres.FLYWAY_PASSWORD);
+        flyway.setLocations(List.of("classpath:db/tenant-test"));
+        return new TenantSchemaFlywayMigrator(flyway, tenancy);
+    }
+
+    private static EudistackTenancyProperties multiTenant() {
+        EudistackTenancyProperties tenancy = new EudistackTenancyProperties();
+        tenancy.setSchemaSuffix(SUFFIX);
+        return tenancy;
+    }
+
+    /** ACL of the schema, of its tables and sequences, and its default privileges, one line each. */
+    private static List<String> privileges(String schema) throws SQLException {
+        String sql = """
+                SELECT 'schema' AS kind, nspname AS name, coalesce(nspacl::text, '') AS acl
+                  FROM pg_namespace WHERE nspname = ?
+                UNION ALL
+                SELECT c.relkind::text, c.relname, coalesce(c.relacl::text, '')
+                  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                 WHERE n.nspname = ? AND c.relkind IN ('r', 'S')
+                UNION ALL
+                SELECT 'default:' || d.defaclobjtype::text, '', d.defaclacl::text
+                  FROM pg_default_acl d JOIN pg_namespace n ON n.oid = d.defaclnamespace
+                 WHERE n.nspname = ?
+                ORDER BY 1, 2
+                """;
+        List<String> lines = new ArrayList<>();
+        try (Connection connection = admin(); PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, schema);
+            statement.setString(2, schema);
+            statement.setString(3, schema);
+            try (ResultSet result = statement.executeQuery()) {
+                while (result.next()) {
+                    lines.add(result.getString(1) + "|" + result.getString(2) + "|" + result.getString(3));
+                }
+            }
+        }
+        return lines;
+    }
+
+    private static String schemaOwner(String schema) throws SQLException {
+        return single("SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = ?", schema);
+    }
+
+    private static String tableOwner(String schema, String table) throws SQLException {
+        try (Connection connection = admin(); PreparedStatement statement = connection.prepareStatement(
+                "SELECT tableowner FROM pg_tables WHERE schemaname = ? AND tablename = ?")) {
+            statement.setString(1, schema);
+            statement.setString(2, table);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() ? result.getString(1) : null;
+            }
+        }
+    }
+
+    private static boolean roleExists(String role) throws SQLException {
+        return single("SELECT rolname FROM pg_roles WHERE rolname = ?", role) != null;
+    }
+
+    private static boolean isMember(String role) throws SQLException {
+        return single("SELECT u.rolname FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.roleid"
+                + " JOIN pg_roles u ON u.oid = m.member WHERE r.rolname = ?", role) != null;
+    }
+
+    private static String single(String sql, String parameter) throws SQLException {
+        try (Connection connection = admin(); PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, parameter);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() ? result.getString(1) : null;
+            }
+        }
+    }
+
+    private static Connection admin() throws SQLException {
+        return DriverManager.getConnection(TenancyPostgres.jdbcUrl(), TenancyPostgres.FLYWAY_USER,
+                TenancyPostgres.FLYWAY_PASSWORD);
+    }
+}
