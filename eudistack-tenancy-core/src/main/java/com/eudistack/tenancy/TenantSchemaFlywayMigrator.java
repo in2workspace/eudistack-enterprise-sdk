@@ -28,7 +28,7 @@ import org.springframework.core.Ordered;
  *
  * <p>The tenant role, {@code role_tenant_<slug>}, and its grant to {@value TenantSessionSql#POOL_USER} are created
  * by the tenant onboarding, not here: the Flyway user has no {@code CREATEROLE}. If the role is missing, or the pool
- * user is not a member of it, the start fails for that tenant (EUD-378, assumption S-1).
+ * user is not a member of it, the start fails for that tenant (design 1.3, AD-5).
  */
 public class TenantSchemaFlywayMigrator implements ApplicationRunner, Ordered {
 
@@ -65,27 +65,28 @@ public class TenantSchemaFlywayMigrator implements ApplicationRunner, Ordered {
                 // Checked before migrating, so a missing role does not leave the schema migrated but not granted.
                 requireRoleOfPoolUser(connection, TenantSlug.roleName(slug));
                 migrate(url, user, password, schema);
-                grantTenantRole(connection, slug, schema, flywayProperties.getTable());
+                grantSchemaPrivileges(connection, slug, schema, flywayProperties.getTable());
             }
             LOG.info("Tenant schema {} migrated and granted to {}", schema, TenantSlug.roleName(slug));
         }
     }
 
-    /** {@link #grantTenantRole(Connection, String, String, String)} with Flyway's default history table. */
-    static void grantTenantRole(Connection connection, String slug, String schema) throws SQLException {
-        grantTenantRole(connection, slug, schema, "flyway_schema_history");
+    /** {@link #grantSchemaPrivileges(Connection, String, String, String)} with Flyway's default history table. */
+    static void grantSchemaPrivileges(Connection connection, String slug, String schema) throws SQLException {
+        grantSchemaPrivileges(connection, slug, schema, "flyway_schema_history");
     }
 
     /**
      * Grants {@code role_tenant_<slug>} usage of the schema, DML on its tables and sequences, and the same on the
-     * objects that the connected user creates later, except the Flyway history table: the tenant role must not be
-     * able to rewrite which migrations ran. Every statement can run again with the same result.
+     * objects that {@value TenantSessionSql#FLYWAY_USER} creates later in it, except the Flyway history table: the
+     * tenant role must not be able to rewrite which migrations ran. Every statement can run again with the same
+     * result. The role and its grant to the pool user come from the tenant onboarding.
      *
      * @throws IllegalStateException    if the role does not exist or the pool user is not a member of it
      * @throws IllegalArgumentException if the schema or the history table is not a valid identifier
      * @throws SQLException             if PostgreSQL rejects a grant; nothing is swallowed
      */
-    static void grantTenantRole(Connection connection, String slug, String schema, String historyTable)
+    static void grantSchemaPrivileges(Connection connection, String slug, String schema, String historyTable)
             throws SQLException {
         String role = TenantSlug.roleName(slug);
         TenantSessionSql.requireSchema(schema);
@@ -94,13 +95,14 @@ public class TenantSchemaFlywayMigrator implements ApplicationRunner, Ordered {
 
         String quotedRole = TenantSessionSql.quote(role);
         String quotedSchema = TenantSessionSql.quote(schema);
+        String flywayUser = TenantSessionSql.quote(TenantSessionSql.FLYWAY_USER);
         List<String> grants = List.of(
                 "GRANT USAGE ON SCHEMA " + quotedSchema + " TO " + quotedRole,
                 "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA " + quotedSchema + " TO " + quotedRole,
                 "GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA " + quotedSchema + " TO " + quotedRole,
-                "ALTER DEFAULT PRIVILEGES IN SCHEMA " + quotedSchema
+                "ALTER DEFAULT PRIVILEGES FOR ROLE " + flywayUser + " IN SCHEMA " + quotedSchema
                         + " GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO " + quotedRole,
-                "ALTER DEFAULT PRIVILEGES IN SCHEMA " + quotedSchema
+                "ALTER DEFAULT PRIVILEGES FOR ROLE " + flywayUser + " IN SCHEMA " + quotedSchema
                         + " GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO " + quotedRole,
                 "REVOKE ALL ON TABLE " + quotedSchema + "." + TenantSessionSql.quote(historyTable)
                         + " FROM " + quotedRole);

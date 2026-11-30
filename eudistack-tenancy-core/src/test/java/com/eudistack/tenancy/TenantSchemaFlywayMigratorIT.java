@@ -153,12 +153,12 @@ class TenantSchemaFlywayMigratorIT {
 
     // ES-03: a GRANT that PostgreSQL rejects is not swallowed
     @Test
-    void grantTenantRole_schemaOfAnotherOwner_throwsThePostgresError() throws Exception {
+    void grantSchemaPrivileges_schemaOfAnotherOwner_throwsThePostgresError() throws Exception {
         TenancyPostgres.tenantRole("a", true);
         TenancyPostgres.superuser("CREATE SCHEMA foreign_owned; CREATE TABLE foreign_owned.t (id INT);");
 
         try (Connection connection = admin()) {
-            assertThatThrownBy(() -> TenantSchemaFlywayMigrator.grantTenantRole(connection, "a", "foreign_owned"))
+            assertThatThrownBy(() -> TenantSchemaFlywayMigrator.grantSchemaPrivileges(connection, "a", "foreign_owned"))
                     .isInstanceOf(SQLException.class)
                     .satisfies(e -> assertThat(((SQLException) e).getSQLState()).isEqualTo("42501"));
         }

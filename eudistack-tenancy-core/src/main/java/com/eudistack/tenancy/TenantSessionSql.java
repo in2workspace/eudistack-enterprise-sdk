@@ -12,6 +12,9 @@ public final class TenantSessionSql {
     /** The login user of every pool: {@code LOGIN NOINHERIT}, without business privileges of its own. */
     public static final String POOL_USER = "eudistack_app_user";
 
+    /** The user that migrates and owns the tenant schemas: {@code LOGIN}, without {@code CREATEROLE}. */
+    public static final String FLYWAY_USER = "eudistack_flyway_user";
+
     /** A schema of the platform: {@code <slug><suffix>} or a fixed schema such as {@code cgcom_adapter}. */
     public static final Pattern SCHEMA_PATTERN = Pattern.compile("^[a-z][a-z0-9_-]{0,62}$");
 

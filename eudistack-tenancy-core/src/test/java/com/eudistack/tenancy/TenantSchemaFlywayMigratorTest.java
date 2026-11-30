@@ -48,7 +48,7 @@ class TenantSchemaFlywayMigratorTest {
 
     // ES-03: a rejected grant is not swallowed, whatever its SQLSTATE
     @Test
-    void grantTenantRole_grantRejected_propagatesTheSqlException() throws SQLException {
+    void grantSchemaPrivileges_grantRejected_propagatesTheSqlException() throws SQLException {
         Connection connection = mock(Connection.class);
         PreparedStatement check = mock(PreparedStatement.class);
         ResultSet result = mock(ResultSet.class);
@@ -62,7 +62,7 @@ class TenantSchemaFlywayMigratorTest {
         SQLException undefinedObject = new SQLException("role does not exist", "42704");
         when(statement.execute(startsWith("GRANT USAGE ON SCHEMA"))).thenThrow(undefinedObject);
 
-        assertThatThrownBy(() -> TenantSchemaFlywayMigrator.grantTenantRole(connection, "a", "a_issuer"))
+        assertThatThrownBy(() -> TenantSchemaFlywayMigrator.grantSchemaPrivileges(connection, "a", "a_issuer"))
                 .isSameAs(undefinedObject);
     }
 }
