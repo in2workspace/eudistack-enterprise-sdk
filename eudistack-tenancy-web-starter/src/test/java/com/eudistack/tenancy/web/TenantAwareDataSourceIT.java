@@ -225,6 +225,24 @@ class TenantAwareDataSourceIT {
         assertThat(trace).containsExactly(TenantSessionSql.forTenant("a", "a_web"));
     }
 
+    // EC-13: a transaction that began as tenant a cannot go on without tenant, and it is rolled back
+    @Test
+    void prepareStatement_noTenantAfterTenantA_throwsAndTheTransactionIsRolledBack() {
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        TransactionTemplate transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+            TenantContext.runWithTenant("a", () -> jdbc.update("INSERT INTO item (name) VALUES ('ec13-a')"));
+            jdbc.queryForObject("SELECT count(*) FROM tenant_registry", Integer.class);
+        }))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("'a'").hasMessageContaining("'none'");
+
+        TenantContext.runWithTenant("a", () -> assertThat(transaction.<Integer>execute(status ->
+                jdbc.queryForObject("SELECT count(*) FROM item WHERE name = 'ec13-a'", Integer.class)))
+                .isZero());
+    }
+
     // B1: a transaction that began without tenant cannot take one later
     @Test
     void prepareStatement_tenantAfterAStatementWithoutTenant_throws() {

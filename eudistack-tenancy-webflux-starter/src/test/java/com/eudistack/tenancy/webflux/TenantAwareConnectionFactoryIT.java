@@ -184,6 +184,24 @@ class TenantAwareConnectionFactoryIT {
         assertPoolUser(pid);
     }
 
+    // EC-13: a transaction that began as tenant a cannot go on without tenant
+    @Test
+    void execute_noTenantAfterTenantA_failsAndRollsBack() {
+        Mono<String> work = client.sql("INSERT INTO item (name) VALUES ('ec13-a')").fetch().rowsUpdated()
+                .then(text("SELECT count(*)::text FROM tenant_registry")
+                        .contextWrite(context -> context.delete(com.eudistack.tenancy.TenantContextKeys.TENANT)));
+
+        StepVerifier.create(TenantReactiveContext.runWithTenant("a", transactional.transactional(work)))
+                .expectErrorSatisfies(e -> assertThat(e)
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("'a'").hasMessageContaining("'none'"))
+                .verify();
+        StepVerifier.create(TenantReactiveContext.runWithTenant("a", transactional.transactional(
+                        text("SELECT count(*)::text FROM item WHERE name = 'ec13-a'"))))
+                .expectNext("0")
+                .verifyComplete();
+    }
+
     // B1: a transaction that began without tenant cannot take one later
     @Test
     void execute_tenantInsideATransactionWithoutTenant_fails() {
@@ -214,6 +232,42 @@ class TenantAwareConnectionFactoryIT {
         String next = text("SELECT pg_backend_pid()::text").block();
         assertThat(next).isNotEqualTo(pid);
         assertPoolUser(next);
+    }
+
+    // ES-01: the ROLLBACK reaches PostgreSQL before the physical connection is closed
+    @Test
+    void beginTransaction_setLocalFails_rollsBackOnTheRealConnection() {
+        java.util.concurrent.atomic.AtomicInteger rollbacks = new java.util.concurrent.atomic.AtomicInteger();
+        ConnectionFactory counting = new ConnectionFactory() {
+            @Override
+            public org.reactivestreams.Publisher<? extends Connection> create() {
+                return Mono.from(appUser().create()).map(real -> (Connection) java.lang.reflect.Proxy.newProxyInstance(
+                        Connection.class.getClassLoader(), new Class<?>[] {Connection.class},
+                        (proxy, method, args) -> {
+                            Object result = method.invoke(real, args);
+                            if ("rollbackTransaction".equals(method.getName())) {
+                                return Mono.from((org.reactivestreams.Publisher<?>) result)
+                                        .doOnSuccess(ignored -> rollbacks.incrementAndGet());
+                            }
+                            return result;
+                        }));
+            }
+
+            @Override
+            public io.r2dbc.spi.ConnectionFactoryMetadata getMetadata() {
+                return appUser().getMetadata();
+            }
+        };
+        EudistackTenancyProperties tenancy = new EudistackTenancyProperties();
+        tenancy.setSchemaSuffix("_flux");
+        TenantAwareConnectionFactory direct = new TenantAwareConnectionFactory(counting, tenancy);
+        TransactionalOperator operator = TransactionalOperator.create(new R2dbcTransactionManager(direct));
+
+        StepVerifier.create(TenantReactiveContext.runWithTenant("zz", operator.transactional(
+                        DatabaseClient.create(direct).sql("SELECT 1").fetch().rowsUpdated())))
+                .expectErrorSatisfies(e -> assertThat(sqlState(e)).isEqualTo("22023"))
+                .verify();
+        assertThat(rollbacks).hasValue(1);
     }
 
     // NFR-1
