@@ -10,7 +10,10 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -40,6 +43,7 @@ class TenantAwareDataSourceIT {
 
     private HikariDataSource pool;
     private AtomicInteger setLocalCount;
+    private List<String> trace;
     private TenantAwareDataSource dataSource;
 
     @BeforeAll
@@ -58,9 +62,10 @@ class TenantAwareDataSourceIT {
         config.setMaximumPoolSize(1);
         pool = new HikariDataSource(config);
         setLocalCount = new AtomicInteger();
+        trace = Collections.synchronizedList(new ArrayList<>());
         EudistackTenancyProperties tenancy = new EudistackTenancyProperties();
         tenancy.setSchemaSuffix("_web");
-        dataSource = new TenantAwareDataSource(counting(pool, setLocalCount), tenancy);
+        dataSource = new TenantAwareDataSource(counting(pool, setLocalCount, trace), tenancy);
     }
 
     @AfterEach
@@ -179,12 +184,20 @@ class TenantAwareDataSourceIT {
                     }
                 }
                 connection.setAutoCommit(false);
-                assertThat(setLocalCount).hasValue(1);
+                assertThat(trace).containsExactly(
+                        TenantSessionSql.forTenant("a", "a_web"),
+                        "prepare SELECT name FROM item",
+                        "prepare SELECT name FROM item",
+                        "prepare SELECT name FROM item");
 
                 connection.setAutoCommit(true);
                 connection.setAutoCommit(false);
-                single(connection, "SELECT name FROM item");
-                assertThat(setLocalCount).hasValue(2);
+                trace.clear();
+                try (PreparedStatement statement = connection.prepareStatement("SELECT name FROM item")) {
+                    statement.executeQuery().close();
+                }
+                assertThat(trace).containsExactly(TenantSessionSql.forTenant("a", "a_web"),
+                        "prepare SELECT name FROM item");
 
                 connection.commit();
                 single(connection, "SELECT name FROM item");
@@ -204,7 +217,9 @@ class TenantAwareDataSourceIT {
                 connection.setAutoCommit(false);
                 assertThatThrownBy(() -> connection.prepareStatement("SELECT 1"))
                         .isInstanceOf(SQLException.class)
-                        .hasMessageContaining("role_tenant_zz");
+                        .hasMessageContaining("role_tenant_zz")
+                        // invalid_parameter_value: the role does not exist
+                        .satisfies(e -> assertThat(sqlState(e)).isEqualTo("22023"));
             } catch (SQLException expectedOnCloseOfAnAbortedConnection) {
                 // Hikari reports the aborted connection on close and evicts it.
             }
@@ -295,21 +310,24 @@ class TenantAwareDataSourceIT {
         });
     }
 
-    /** The pool, counting the {@code SET LOCAL} statements that reach it. */
-    private static DataSource counting(DataSource pool, AtomicInteger count) {
+    /** The pool, counting the {@code SET LOCAL} statements and tracing, in order, what reaches it. */
+    private static DataSource counting(DataSource pool, AtomicInteger count, List<String> trace) {
         return (DataSource) Proxy.newProxyInstance(DataSource.class.getClassLoader(), new Class<?>[] {DataSource.class},
                 (proxy, method, args) -> {
                     Object result = invoke(method, pool, args);
                     if (result instanceof Connection connection) {
-                        return countingConnection(connection, count);
+                        return countingConnection(connection, count, trace);
                     }
                     return result;
                 });
     }
 
-    private static Connection countingConnection(Connection connection, AtomicInteger count) {
+    private static Connection countingConnection(Connection connection, AtomicInteger count, List<String> trace) {
         return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[] {Connection.class},
                 (proxy, method, args) -> {
+                    if ("prepareStatement".equals(method.getName()) && args[0] instanceof String sql) {
+                        trace.add("prepare " + sql);
+                    }
                     Object result = invoke(method, connection, args);
                     if (result instanceof Statement statement && !(result instanceof PreparedStatement)) {
                         return Proxy.newProxyInstance(Statement.class.getClassLoader(),
@@ -317,6 +335,7 @@ class TenantAwareDataSourceIT {
                                     if ("execute".equals(m.getName()) && a != null && a.length == 1
                                             && a[0] instanceof String sql && sql.startsWith("SET LOCAL")) {
                                         count.incrementAndGet();
+                                        trace.add(sql);
                                     }
                                     return invoke(m, statement, a);
                                 });

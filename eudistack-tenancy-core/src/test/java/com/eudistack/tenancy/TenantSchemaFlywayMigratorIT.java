@@ -2,6 +2,7 @@ package com.eudistack.tenancy;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -27,7 +28,7 @@ class TenantSchemaFlywayMigratorIT {
     @BeforeEach
     void cleanDatabase() {
         TenancyPostgres.superuser("""
-                DROP SCHEMA IF EXISTS a_mig, c_mig, d_mig, e_mig, zz_mig, cgcom_adapter CASCADE;
+                DROP SCHEMA IF EXISTS a_mig, c_mig, d_mig, e_mig, zz_mig, cgcom_adapter, foreign_owned CASCADE;
                 """);
         TenancyPostgres.registry(Map.of());
     }
@@ -87,6 +88,10 @@ class TenantSchemaFlywayMigratorIT {
 
         assertThat(schemaOwner("a_mig")).isEqualTo(TenancyPostgres.FLYWAY_USER);
         assertThat(tableOwner("a_mig", "item")).isEqualTo(TenancyPostgres.FLYWAY_USER);
+        // The grantor of every privilege of the tenant role is the Flyway user.
+        assertThat(String.join("\n", privileges("a_mig")))
+                .contains("role_tenant_a=U/eudistack_flyway_user")
+                .contains("role_tenant_a=arwd/eudistack_flyway_user");
         assertThat(schemaOwner("c_mig")).isNull();
     }
 
@@ -140,6 +145,19 @@ class TenantSchemaFlywayMigratorIT {
                 .withMessageContaining("role_tenant_e")
                 .withMessageContaining("is not a member");
         assertThat(isMember("role_tenant_e")).isFalse();
+    }
+
+    // ES-03: a GRANT that PostgreSQL rejects is not swallowed
+    @Test
+    void grantTenantRole_schemaOfAnotherOwner_throwsThePostgresError() throws Exception {
+        TenancyPostgres.tenantRole("a", true);
+        TenancyPostgres.superuser("CREATE SCHEMA foreign_owned; CREATE TABLE foreign_owned.t (id INT);");
+
+        try (Connection connection = admin()) {
+            assertThatThrownBy(() -> TenantSchemaFlywayMigrator.grantTenantRole(connection, "a", "foreign_owned"))
+                    .isInstanceOf(SQLException.class)
+                    .satisfies(e -> assertThat(((SQLException) e).getSQLState()).isEqualTo("42501"));
+        }
     }
 
     private static TenantSchemaFlywayMigrator migrator(EudistackTenancyProperties tenancy) {

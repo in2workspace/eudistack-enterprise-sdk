@@ -170,7 +170,11 @@ class TenantAwareConnectionFactoryIT {
 
         StepVerifier.create(TenantReactiveContext.runWithTenant("zz", transactional.transactional(
                         text("SELECT 1::text"))))
-                .expectErrorSatisfies(e -> assertThat(e).hasStackTraceContaining("role_tenant_zz"))
+                .expectErrorSatisfies(e -> {
+                    assertThat(e).hasStackTraceContaining("role_tenant_zz");
+                    // invalid_parameter_value: the role does not exist
+                    assertThat(sqlState(e)).isEqualTo("22023");
+                })
                 .verify();
 
         String next = text("SELECT pg_backend_pid()::text").block();
