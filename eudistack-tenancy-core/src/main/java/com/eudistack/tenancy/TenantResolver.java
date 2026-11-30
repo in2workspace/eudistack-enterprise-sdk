@@ -39,14 +39,14 @@ public final class TenantResolver {
      * @param host         the raw host of the request, or null
      */
     public TenantResolution resolve(EudistackTenancyProperties properties, String tenantHeader, String host) {
-        Optional<String> candidate = TenantRequestSupport.trimmed(properties.getFixedTenant())
+        Optional<String> candidate = TenantRequestSupport.trimmed(properties.fixedTenant())
                 .or(() -> TenantRequestSupport.trimmed(tenantHeader))
                 .or(() -> TenantRequestSupport.hostLabel(host));
         if (candidate.isEmpty() || !TenantSlug.isValid(candidate.get())) {
             return TenantResolution.rejected(TenantResolution.BAD_REQUEST);
         }
         String slug = candidate.get();
-        if (properties.isValidateRegistry() && !activeTenant.test(slug)) {
+        if (properties.validateRegistry() && !activeTenant.test(slug)) {
             return TenantResolution.rejected(TenantResolution.NOT_FOUND);
         }
         return TenantResolution.tenant(slug);

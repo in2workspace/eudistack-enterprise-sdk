@@ -15,6 +15,7 @@ import java.util.logging.Logger;
 import javax.sql.DataSource;
 
 import com.eudistack.tenancy.EudistackTenancyProperties;
+import com.eudistack.tenancy.testing.TenancyProperties;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -122,8 +123,6 @@ class TenantAwareDataSourceTest {
     }
 
     private static EudistackTenancyProperties tenancy() {
-        EudistackTenancyProperties tenancy = new EudistackTenancyProperties();
-        tenancy.setSchemaSuffix("_web");
-        return tenancy;
+        return TenancyProperties.multiTenant("_web");
     }
 }

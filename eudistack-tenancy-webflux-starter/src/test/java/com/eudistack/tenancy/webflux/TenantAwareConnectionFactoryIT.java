@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import com.eudistack.tenancy.EudistackTenancyProperties;
 import com.eudistack.tenancy.TenantSessionSql;
 import com.eudistack.tenancy.testing.TenancyPostgres;
+import com.eudistack.tenancy.testing.TenancyProperties;
 
 import io.r2dbc.pool.ConnectionPool;
 import io.r2dbc.pool.ConnectionPoolConfiguration;
@@ -58,8 +59,7 @@ class TenantAwareConnectionFactoryIT {
                 .maxSize(1)
                 .maxAcquireTime(Duration.ofSeconds(10))
                 .build());
-        EudistackTenancyProperties tenancy = new EudistackTenancyProperties();
-        tenancy.setSchemaSuffix("_flux");
+        EudistackTenancyProperties tenancy = TenancyProperties.multiTenant("_flux");
         factory = new TenantAwareConnectionFactory(pool, tenancy);
         client = DatabaseClient.create(factory);
         transactional = TransactionalOperator.create(new R2dbcTransactionManager(factory));
@@ -277,8 +277,7 @@ class TenantAwareConnectionFactoryIT {
                 return appUser().getMetadata();
             }
         };
-        EudistackTenancyProperties tenancy = new EudistackTenancyProperties();
-        tenancy.setSchemaSuffix("_flux");
+        EudistackTenancyProperties tenancy = TenancyProperties.multiTenant("_flux");
         TenantAwareConnectionFactory direct = new TenantAwareConnectionFactory(counting, tenancy);
         TransactionalOperator operator = TransactionalOperator.create(new R2dbcTransactionManager(direct));
 

@@ -44,7 +44,7 @@ public class TenantDomainFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getRequestURI().substring(request.getContextPath().length());
-        return TenantRequestSupport.isExcluded(path, tenancy.getExcludePaths());
+        return TenantRequestSupport.isExcluded(path, tenancy.excludePaths());
     }
 
     @Override

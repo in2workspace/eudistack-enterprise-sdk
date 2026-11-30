@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 import java.time.Duration;
 
 import com.eudistack.tenancy.EudistackTenancyProperties;
+import com.eudistack.tenancy.testing.TenancyProperties;
 
 import io.r2dbc.spi.Batch;
 import io.r2dbc.spi.Connection;
@@ -260,8 +261,6 @@ class TenantAwareConnectionTest {
     }
 
     private static EudistackTenancyProperties tenancy() {
-        EudistackTenancyProperties tenancy = new EudistackTenancyProperties();
-        tenancy.setSchemaSuffix("_flux");
-        return tenancy;
+        return TenancyProperties.multiTenant("_flux");
     }
 }

@@ -3,6 +3,12 @@ package com.eudistack.tenancy;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import com.eudistack.tenancy.testing.TenancyProperties;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -61,7 +67,7 @@ class EudistackTenancyPropertiesTest {
     @Test
     void validate_noSchemaModel_throwsIllegalState() {
         // Act & Assert
-        assertThatIllegalStateException().isThrownBy(() -> new EudistackTenancyProperties().validate());
+        assertThatIllegalStateException().isThrownBy(() -> new EudistackTenancyProperties(null, null, null, true, null).validate());
     }
 
     @ParameterizedTest
@@ -74,10 +80,8 @@ class EudistackTenancyPropertiesTest {
     @Test
     void validate_fixedTenantWithoutOverrideOrReverse_throwsIllegalState() {
         // Arrange
-        EudistackTenancyProperties onlyFixed = new EudistackTenancyProperties();
-        onlyFixed.setFixedTenant("cgcom");
-        EudistackTenancyProperties onlyOverride = new EudistackTenancyProperties();
-        onlyOverride.setSchemaOverride("cgcom_adapter");
+        EudistackTenancyProperties onlyFixed = TenancyProperties.singleTenant("cgcom", null);
+        EudistackTenancyProperties onlyOverride = TenancyProperties.singleTenant(null, "cgcom_adapter");
 
         // Act & Assert
         assertThatIllegalStateException().isThrownBy(onlyFixed::validate);
@@ -87,10 +91,8 @@ class EudistackTenancyPropertiesTest {
     @Test
     void validate_invalidFixedTenantOrOverride_throwsIllegalState() {
         // Arrange
-        EudistackTenancyProperties badTenant = singleTenant();
-        badTenant.setFixedTenant("CGCOM");
-        EudistackTenancyProperties badSchema = singleTenant();
-        badSchema.setSchemaOverride("cgcom adapter");
+        EudistackTenancyProperties badTenant = TenancyProperties.singleTenant("CGCOM", "cgcom_adapter");
+        EudistackTenancyProperties badSchema = TenancyProperties.singleTenant("cgcom", "cgcom adapter");
 
         // Act & Assert
         assertThatIllegalStateException().isThrownBy(badTenant::validate);
@@ -103,38 +105,49 @@ class EudistackTenancyPropertiesTest {
         EudistackTenancyProperties properties = multiTenant("_issuer");
 
         // Assert
-        assertThat(properties.isValidateRegistry()).isTrue();
-        assertThat(properties.getExcludePaths())
+        assertThat(properties.validateRegistry()).isTrue();
+        assertThat(properties.excludePaths())
                 .containsExactly("/health/**", "/info", "/prometheus", "/actuator/**", "/.well-known/**");
-        assertThat(properties.getSchemaSuffix()).isEqualTo("_issuer");
+        assertThat(properties.schemaSuffix()).isEqualTo("_issuer");
     }
 
     @Test
     void filterProperties_set_areKept() {
         // Arrange
-        EudistackTenancyProperties properties = multiTenant("_issuer");
-        properties.setValidateRegistry(false);
+        List<String> excludePaths = new ArrayList<>(List.of("/public/**"));
 
         // Act
-        properties.setExcludePaths(java.util.List.of("/public/**"));
+        EudistackTenancyProperties properties = TenancyProperties.multiTenant("_issuer", false, excludePaths);
+        excludePaths.add("/later/**");
 
         // Assert
-        assertThat(properties.isValidateRegistry()).isFalse();
-        assertThat(properties.getExcludePaths()).containsExactly("/public/**");
-        properties.setExcludePaths(null);
-        assertThat(properties.getExcludePaths()).isEmpty();
+        assertThat(properties.validateRegistry()).isFalse();
+        assertThat(properties.excludePaths()).containsExactly("/public/**");
+    }
+
+    @Test
+    void filterProperties_emptyExcludePaths_excludeNothing() {
+        // Act
+        EudistackTenancyProperties properties = TenancyProperties.multiTenant("_issuer", true, List.of());
+
+        // Assert
+        assertThat(properties.excludePaths()).isEmpty();
+    }
+
+    @Test
+    void excludePaths_any_isUnmodifiable() {
+        // Arrange
+        EudistackTenancyProperties properties = TenancyProperties.multiTenant("_issuer", true, List.of("/x"));
+
+        // Act & Assert
+        assertThatThrownBy(() -> properties.excludePaths().add("/y")).isInstanceOf(UnsupportedOperationException.class);
     }
 
     static EudistackTenancyProperties multiTenant(String suffix) {
-        EudistackTenancyProperties properties = new EudistackTenancyProperties();
-        properties.setSchemaSuffix(suffix);
-        return properties;
+        return TenancyProperties.multiTenant(suffix);
     }
 
     static EudistackTenancyProperties singleTenant() {
-        EudistackTenancyProperties properties = new EudistackTenancyProperties();
-        properties.setFixedTenant("cgcom");
-        properties.setSchemaOverride("cgcom_adapter");
-        return properties;
+        return TenancyProperties.singleTenant("cgcom", "cgcom_adapter");
     }
 }

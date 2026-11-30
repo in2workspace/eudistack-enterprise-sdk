@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.eudistack.tenancy.testing.TenancyPostgres;
+import com.eudistack.tenancy.testing.TenancyProperties;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -125,9 +126,7 @@ class TenantSchemaFlywayMigratorIT {
         TenancyPostgres.tenantRole("cgcom", true);
         // An active tenant without role: reading the registry would make the run fail.
         TenancyPostgres.registry(Map.of("zz", "active"));
-        EudistackTenancyProperties tenancy = new EudistackTenancyProperties();
-        tenancy.setFixedTenant("cgcom");
-        tenancy.setSchemaOverride("cgcom_adapter");
+        EudistackTenancyProperties tenancy = TenancyProperties.singleTenant("cgcom", "cgcom_adapter");
 
         // Act
         migrator(tenancy).run(new DefaultApplicationArguments());
@@ -258,9 +257,7 @@ class TenantSchemaFlywayMigratorIT {
     }
 
     private static EudistackTenancyProperties multiTenant() {
-        EudistackTenancyProperties tenancy = new EudistackTenancyProperties();
-        tenancy.setSchemaSuffix(SUFFIX);
-        return tenancy;
+        return TenancyProperties.multiTenant(SUFFIX);
     }
 
     /** ACL of the schema, of its tables and sequences, and its default privileges, one line each. */

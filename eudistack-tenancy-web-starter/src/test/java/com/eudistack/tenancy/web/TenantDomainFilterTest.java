@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import com.eudistack.tenancy.EudistackTenancyProperties;
 import com.eudistack.tenancy.TenantContextKeys;
+import com.eudistack.tenancy.testing.TenancyProperties;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -123,8 +124,7 @@ class TenantDomainFilterTest {
     @Test
     void doFilter_customExcludePaths_replaceTheDefaults() throws Exception {
         // Arrange
-        EudistackTenancyProperties tenancy = multiTenant();
-        tenancy.setExcludePaths(List.of("/public/**"));
+        EudistackTenancyProperties tenancy = TenancyProperties.multiTenant("_verifier", true, List.of("/public/**"));
         MockHttpServletResponse publicResponse = new MockHttpServletResponse();
         MockHttpServletResponse healthResponse = new MockHttpServletResponse();
 
@@ -214,8 +214,7 @@ class TenantDomainFilterTest {
     @Test
     void doFilter_validateRegistryOff_publishesAWellFormedTenantWithoutTheRegistry() throws Exception {
         // Arrange
-        EudistackTenancyProperties tenancy = multiTenant();
-        tenancy.setValidateRegistry(false);
+        EudistackTenancyProperties tenancy = TenancyProperties.multiTenant("_verifier", false, null);
         MockHttpServletRequest request = request("/api/credentials");
         request.addHeader("X-Tenant", "unknown-tenant");
         Seen seen = new Seen();
@@ -252,9 +251,7 @@ class TenantDomainFilterTest {
     @Test
     void doFilter_singleTenant_publishesTheFixedTenantAfterValidatingIt() throws Exception {
         // Arrange
-        EudistackTenancyProperties tenancy = new EudistackTenancyProperties();
-        tenancy.setFixedTenant("cgcom");
-        tenancy.setSchemaOverride("cgcom_adapter");
+        EudistackTenancyProperties tenancy = TenancyProperties.singleTenant("cgcom", "cgcom_adapter");
         MockHttpServletRequest request = request("/api/registrations");
         request.addHeader("X-Tenant", "acme");
         Seen seen = new Seen();
@@ -271,9 +268,7 @@ class TenantDomainFilterTest {
     @Test
     void doFilter_singleTenantNotActive_returns404() throws Exception {
         // Arrange
-        EudistackTenancyProperties tenancy = new EudistackTenancyProperties();
-        tenancy.setFixedTenant("dormant");
-        tenancy.setSchemaOverride("dormant_adapter");
+        EudistackTenancyProperties tenancy = TenancyProperties.singleTenant("dormant", "dormant_adapter");
         Seen seen = new Seen();
         MockHttpServletResponse response = new MockHttpServletResponse();
 
@@ -292,9 +287,7 @@ class TenantDomainFilterTest {
     }
 
     private static EudistackTenancyProperties multiTenant() {
-        EudistackTenancyProperties tenancy = new EudistackTenancyProperties();
-        tenancy.setSchemaSuffix("_verifier");
-        return tenancy;
+        return TenancyProperties.multiTenant("_verifier");
     }
 
     /** What the rest of the chain sees. */

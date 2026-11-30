@@ -44,8 +44,8 @@ class WebFluxTenancyAutoConfigurationTest {
                 .run(context -> {
                     com.eudistack.tenancy.EudistackTenancyProperties tenancy =
                             context.getBean(com.eudistack.tenancy.EudistackTenancyProperties.class);
-                    assertThat(tenancy.isValidateRegistry()).isFalse();
-                    assertThat(tenancy.getExcludePaths()).containsExactly("/public/**");
+                    assertThat(tenancy.validateRegistry()).isFalse();
+                    assertThat(tenancy.excludePaths()).containsExactly("/public/**");
                     assertThat(context.getBean(TenantDomainWebFilter.class).getOrder())
                             .isEqualTo(org.springframework.core.Ordered.HIGHEST_PRECEDENCE + 10);
                 });

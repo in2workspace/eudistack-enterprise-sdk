@@ -56,7 +56,7 @@ public class TenantDomainWebFilter implements WebFilter, Ordered {
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         ServerHttpRequest request = exchange.getRequest();
         if (TenantRequestSupport.isExcluded(request.getPath().pathWithinApplication().value(),
-                tenancy.getExcludePaths())) {
+                tenancy.excludePaths())) {
             return chain.filter(exchange);
         }
         String header = request.getHeaders().getFirst(TenantRequestSupport.HEADER);
@@ -65,7 +65,7 @@ public class TenantDomainWebFilter implements WebFilter, Ordered {
         // The same rule as the Servlet filter: a missing or malformed tenant is a 400 whatever the registry says,
         // and the registry, read reactively, only validates a well-formed slug.
         TenantResolution format = FORMAT_ONLY.resolve(tenancy, header, host);
-        if (!format.isResolved() || !tenancy.isValidateRegistry()) {
+        if (!format.isResolved() || !tenancy.validateRegistry()) {
             return apply(format, exchange, chain);
         }
         return registry.activeTenants()

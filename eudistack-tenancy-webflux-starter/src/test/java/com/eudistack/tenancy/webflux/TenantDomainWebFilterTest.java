@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import com.eudistack.tenancy.EudistackTenancyProperties;
 import com.eudistack.tenancy.TenantContextKeys;
+import com.eudistack.tenancy.testing.TenancyProperties;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -138,8 +139,8 @@ class TenantDomainWebFilterTest {
     @Test
     void filter_customExcludePaths_replaceTheDefaults() {
         // Arrange
-        EudistackTenancyProperties tenancy = multiTenant();
-        tenancy.setExcludePaths(java.util.List.of("/public/**"));
+        EudistackTenancyProperties tenancy =
+                TenancyProperties.multiTenant("_issuer", true, java.util.List.of("/public/**"));
         MockServerWebExchange publicExchange = exchange(MockServerHttpRequest.get("http://localhost/public/x"));
         MockServerWebExchange healthExchange = exchange(MockServerHttpRequest.get("http://localhost/health"));
         Seen seen = new Seen();
@@ -190,9 +191,7 @@ class TenantDomainWebFilterTest {
     @Test
     void filter_singleTenantNotActive_returns404() {
         // Arrange
-        EudistackTenancyProperties tenancy = new EudistackTenancyProperties();
-        tenancy.setFixedTenant("dormant");
-        tenancy.setSchemaOverride("dormant_adapter");
+        EudistackTenancyProperties tenancy = TenancyProperties.singleTenant("dormant", "dormant_adapter");
         MockServerWebExchange exchange = exchange(MockServerHttpRequest.get("http://localhost/api/registrations"));
         Seen seen = new Seen();
 
@@ -226,8 +225,7 @@ class TenantDomainWebFilterTest {
     @Test
     void filter_validateRegistryOff_writesAWellFormedTenantWithoutTheRegistry() {
         // Arrange
-        EudistackTenancyProperties tenancy = multiTenant();
-        tenancy.setValidateRegistry(false);
+        EudistackTenancyProperties tenancy = TenancyProperties.multiTenant("_issuer", false, null);
         MockServerWebExchange exchange = exchange(MockServerHttpRequest.get("http://localhost/api/credentials")
                 .header("X-Tenant", "unknown-tenant"));
         Seen seen = new Seen();
@@ -275,9 +273,7 @@ class TenantDomainWebFilterTest {
     @Test
     void filter_singleTenant_writesTheFixedTenantAfterValidatingIt() {
         // Arrange
-        EudistackTenancyProperties tenancy = new EudistackTenancyProperties();
-        tenancy.setFixedTenant("cgcom");
-        tenancy.setSchemaOverride("cgcom_adapter");
+        EudistackTenancyProperties tenancy = TenancyProperties.singleTenant("cgcom", "cgcom_adapter");
         MockServerWebExchange exchange = exchange(MockServerHttpRequest.get("http://localhost/api/registrations")
                 .header("X-Tenant", "acme"));
         Seen seen = new Seen();
@@ -314,9 +310,7 @@ class TenantDomainWebFilterTest {
     }
 
     private static EudistackTenancyProperties multiTenant() {
-        EudistackTenancyProperties tenancy = new EudistackTenancyProperties();
-        tenancy.setSchemaSuffix("_issuer");
-        return tenancy;
+        return TenancyProperties.multiTenant("_issuer");
     }
 
     /** What the rest of the chain sees, on another thread. */

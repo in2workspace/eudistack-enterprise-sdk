@@ -1,74 +1,40 @@
 package com.eudistack.tenancy;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 
 /**
  * {@code eudistack.tenancy.*}. A multi-tenant service sets {@code schema-suffix} ({@code _issuer},
  * {@code _business_wallet}, {@code _verifier}, {@code _issuance_portal}). A single-tenant service sets
  * {@code fixed-tenant} and {@code schema-override} together (for example {@code cgcom} and {@code cgcom_adapter}).
+ *
+ * <p>Binding does not validate: {@link #validate()} runs when the tenancy is first used, so a service that only
+ * brings the core on its classpath still starts.
+ *
+ * @param schemaSuffix     suffix of the schema of each tenant: the schema is {@code <slug><suffix>}
+ * @param fixedTenant      the only tenant of a single-tenant service; requires {@code schema-override}
+ * @param schemaOverride   the only schema of a single-tenant service; requires {@code fixed-tenant}
+ * @param validateRegistry whether the tenant filters check that the slug exists and is active in
+ *                         {@code public.tenant_registry}
+ * @param excludePaths     Ant-style paths the tenant filters do not enter: they are served without tenant. When it
+ *                         is not set, {@code /health/**}, {@code /info}, {@code /prometheus}, {@code /actuator/**}
+ *                         and {@code /.well-known/**}
  */
 @ConfigurationProperties(prefix = "eudistack.tenancy")
-public class EudistackTenancyProperties {
+public record EudistackTenancyProperties(
+        String schemaSuffix,
+        String fixedTenant,
+        String schemaOverride,
+        @DefaultValue("true") boolean validateRegistry,
+        List<String> excludePaths) {
 
     private static final Pattern SUFFIX_PATTERN = Pattern.compile("^_[a-z0-9_]{1,40}$");
 
-    /** Suffix of the schema of each tenant: the schema is {@code <slug><suffix>}. */
-    private String schemaSuffix;
-
-    /** The only tenant of a single-tenant service. Requires {@code schema-override}. */
-    private String fixedTenant;
-
-    /** The only schema of a single-tenant service. Requires {@code fixed-tenant}. */
-    private String schemaOverride;
-
-    /** Whether the tenant filters check that the slug exists and is active in {@code public.tenant_registry}. */
-    private boolean validateRegistry = true;
-
-    /** Ant-style paths the tenant filters do not enter: they are served without tenant. */
-    private List<String> excludePaths = new ArrayList<>(TenantRequestSupport.DEFAULT_EXCLUDE_PATHS);
-
-    public String getSchemaSuffix() {
-        return schemaSuffix;
-    }
-
-    public void setSchemaSuffix(String schemaSuffix) {
-        this.schemaSuffix = schemaSuffix;
-    }
-
-    public String getFixedTenant() {
-        return fixedTenant;
-    }
-
-    public void setFixedTenant(String fixedTenant) {
-        this.fixedTenant = fixedTenant;
-    }
-
-    public String getSchemaOverride() {
-        return schemaOverride;
-    }
-
-    public void setSchemaOverride(String schemaOverride) {
-        this.schemaOverride = schemaOverride;
-    }
-
-    public boolean isValidateRegistry() {
-        return validateRegistry;
-    }
-
-    public void setValidateRegistry(boolean validateRegistry) {
-        this.validateRegistry = validateRegistry;
-    }
-
-    public List<String> getExcludePaths() {
-        return excludePaths;
-    }
-
-    public void setExcludePaths(List<String> excludePaths) {
-        this.excludePaths = excludePaths == null ? new ArrayList<>() : new ArrayList<>(excludePaths);
+    public EudistackTenancyProperties {
+        excludePaths = excludePaths == null ? TenantRequestSupport.DEFAULT_EXCLUDE_PATHS : List.copyOf(excludePaths);
     }
 
     /** Whether the service has a single tenant and a fixed schema. */

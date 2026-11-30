@@ -28,7 +28,7 @@ class TenancyCoreAutoConfigurationTest {
         runner.withPropertyValues("eudistack.tenancy.schema-suffix=_issuer")
                 .run(context -> {
                     assertThat(context).hasSingleBean(TenantSchemaFlywayMigrator.class);
-                    assertThat(context.getBean(EudistackTenancyProperties.class).getSchemaSuffix())
+                    assertThat(context.getBean(EudistackTenancyProperties.class).schemaSuffix())
                             .isEqualTo("_issuer");
                 });
     }

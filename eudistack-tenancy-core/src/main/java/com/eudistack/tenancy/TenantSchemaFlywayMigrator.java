@@ -158,7 +158,7 @@ public class TenantSchemaFlywayMigrator implements ApplicationRunner, Ordered {
     /** Slug to schema: the fixed tenant, or every active tenant of {@code public.tenant_registry}. */
     private Map<String, String> tenantSchemas(String url, String user, String password) throws SQLException {
         if (tenancy.isSingleTenant()) {
-            return Map.of(tenancy.getFixedTenant(), tenancy.getSchemaOverride());
+            return Map.of(tenancy.fixedTenant(), tenancy.schemaOverride());
         }
         List<String> slugs = new ArrayList<>();
         try (Connection connection = DriverManager.getConnection(url, user, password);

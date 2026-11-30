@@ -8,6 +8,8 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 
+import com.eudistack.tenancy.testing.TenancyProperties;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
@@ -138,20 +140,20 @@ class TenantRequestSupportTest {
             reads.incrementAndGet();
             return false;
         });
-        EudistackTenancyProperties tenancy = multiTenant();
+        EudistackTenancyProperties tenancy = TenancyProperties.multiTenant("_issuer", false, null);
 
         // Act
-        tenancy.setValidateRegistry(false);
+        TenantResolution resolution = resolver.resolve(tenancy, "unknown", null);
 
         // Assert
-        assertThat(resolver.resolve(tenancy, "unknown", null)).isEqualTo(new TenantResolution("unknown", 200));
+        assertThat(resolution).isEqualTo(new TenantResolution("unknown", 200));
         assertThat(reads).hasValue(0);
     }
 
     @Test
     void resolve_singleTenant_usesTheFixedTenantAndValidatesIt() {
         // Act
-        EudistackTenancyProperties tenancy = EudistackTenancyPropertiesTest.singleTenant();
+        EudistackTenancyProperties tenancy = TenancyProperties.singleTenant("cgcom", "cgcom_adapter");
 
         // Assert
         assertThat(RESOLVER.resolve(tenancy, "acme", "acme.eudistack.net").slug()).isEqualTo("cgcom");
@@ -190,6 +192,6 @@ class TenantRequestSupportTest {
     }
 
     private static EudistackTenancyProperties multiTenant() {
-        return EudistackTenancyPropertiesTest.multiTenant("_issuer");
+        return TenancyProperties.multiTenant("_issuer");
     }
 }

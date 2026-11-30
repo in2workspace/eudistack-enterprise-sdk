@@ -22,6 +22,7 @@ import javax.sql.DataSource;
 import com.eudistack.tenancy.EudistackTenancyProperties;
 import com.eudistack.tenancy.TenantSessionSql;
 import com.eudistack.tenancy.testing.TenancyPostgres;
+import com.eudistack.tenancy.testing.TenancyProperties;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 
@@ -64,8 +65,7 @@ class TenantAwareDataSourceIT {
         pool = new HikariDataSource(config);
         setLocalCount = new AtomicInteger();
         trace = Collections.synchronizedList(new ArrayList<>());
-        EudistackTenancyProperties tenancy = new EudistackTenancyProperties();
-        tenancy.setSchemaSuffix("_web");
+        EudistackTenancyProperties tenancy = TenancyProperties.multiTenant("_web");
         dataSource = new TenantAwareDataSource(counting(pool, setLocalCount, trace), tenancy);
     }
 
