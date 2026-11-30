@@ -1,10 +1,10 @@
 package com.eudistack.tenancy;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.startsWith;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.sql.Connection;
@@ -14,13 +14,26 @@ import java.sql.SQLException;
 import java.sql.Statement;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.boot.autoconfigure.flyway.FlywayProperties;
 import org.springframework.core.Ordered;
 
+@ExtendWith(MockitoExtension.class)
 class TenantSchemaFlywayMigratorTest {
+
+    @Mock
+    private Connection connection;
+    @Mock
+    private PreparedStatement check;
+    @Mock
+    private ResultSet result;
+    @Mock
+    private Statement statement;
 
     // ES-04
     @ParameterizedTest
@@ -47,17 +60,13 @@ class TenantSchemaFlywayMigratorTest {
                 EudistackTenancyPropertiesTest.multiTenant("_issuer"));
 
         // Assert
-        org.assertj.core.api.Assertions.assertThat(migrator.getOrder()).isEqualTo(Ordered.HIGHEST_PRECEDENCE);
+        assertThat(migrator.getOrder()).isEqualTo(Ordered.HIGHEST_PRECEDENCE);
     }
 
     // ES-03: a rejected grant is not swallowed, whatever its SQLSTATE
     @Test
     void grantSchemaPrivileges_grantRejected_propagatesTheSqlException() throws SQLException {
         // Arrange
-        Connection connection = mock(Connection.class);
-        PreparedStatement check = mock(PreparedStatement.class);
-        ResultSet result = mock(ResultSet.class);
-        Statement statement = mock(Statement.class);
         when(connection.prepareStatement(anyString())).thenReturn(check);
         when(check.executeQuery()).thenReturn(result);
         when(result.next()).thenReturn(true);

@@ -3,7 +3,6 @@ package com.eudistack.tenancy.web;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -17,12 +16,26 @@ import javax.sql.DataSource;
 
 import com.eudistack.tenancy.EudistackTenancyProperties;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 
+@ExtendWith(MockitoExtension.class)
 class TenantAwareDataSourceTest {
 
-    private final DataSource delegate = mock(DataSource.class);
-    private final TenantAwareDataSource dataSource = new TenantAwareDataSource(delegate, tenancy());
+    @Mock
+    private DataSource delegate;
+    @Mock
+    private Connection physical;
+
+    private TenantAwareDataSource dataSource;
+
+    @BeforeEach
+    void wrap() {
+        dataSource = new TenantAwareDataSource(delegate, tenancy());
+    }
 
     // ES-05
     @Test
@@ -36,11 +49,9 @@ class TenantAwareDataSourceTest {
     void unwrap_selfOrPoolType_returnsMatchingObject() throws SQLException {
         // Arrange
         when(delegate.isWrapperFor(StringBuilder.class)).thenReturn(true);
-
-        // Act
         when(delegate.unwrap(StringBuilder.class)).thenReturn(new StringBuilder("pool"));
 
-        // Assert
+        // Act & Assert
         assertThat(dataSource.unwrap(TenantAwareDataSource.class)).isSameAs(dataSource);
         assertThat(dataSource.isWrapperFor(TenantAwareDataSource.class)).isTrue();
         assertThat(dataSource.isWrapperFor(StringBuilder.class)).isTrue();
@@ -56,9 +67,8 @@ class TenantAwareDataSourceTest {
         when(delegate.getLoginTimeout()).thenReturn(7);
         when(delegate.getParentLogger()).thenReturn(Logger.getGlobal());
 
-        dataSource.setLogWriter(writer);
-
         // Act
+        dataSource.setLogWriter(writer);
         dataSource.setLoginTimeout(7);
 
         // Assert
@@ -72,7 +82,6 @@ class TenantAwareDataSourceTest {
     @Test
     void getConnection_proxy_unwrapsAndDelegates() throws SQLException {
         // Arrange
-        Connection physical = mock(Connection.class);
         when(delegate.getConnection()).thenReturn(physical);
         when(physical.isWrapperFor(StringBuilder.class)).thenReturn(false);
         when(physical.getSchema()).thenReturn("public");
@@ -93,7 +102,6 @@ class TenantAwareDataSourceTest {
     @Test
     void getConnection_poolThrows_throwsTheOriginalException() throws SQLException {
         // Arrange
-        Connection physical = mock(Connection.class);
         when(delegate.getConnection()).thenReturn(physical);
         SQLException failure = new SQLException("gone", "08003");
         when(physical.getSchema()).thenThrow(failure);

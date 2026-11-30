@@ -3,7 +3,6 @@ package com.eudistack.tenancy.web;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -21,13 +20,26 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.sql.DataSource;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 
+@ExtendWith(MockitoExtension.class)
 class JdbcActiveTenantRegistryTest {
+
+    @Mock
+    private DataSource dataSource;
+    @Mock
+    private Connection connection;
+    @Mock
+    private Statement statement;
+    @Mock
+    private ResultSet result;
 
     @Test
     void isActive_withinSixtySeconds_readsTheRegistryOnce() throws SQLException {
         // Arrange
-        DataSource dataSource = registryWith("acme");
+        stubRegistryWith("acme");
         AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-11-27T10:00:00Z"));
 
         // Act
@@ -48,7 +60,6 @@ class JdbcActiveTenantRegistryTest {
     @Test
     void isActive_registryUnreadable_throwsIllegalState() throws SQLException {
         // Arrange
-        DataSource dataSource = mock(DataSource.class);
         when(dataSource.getConnection()).thenThrow(new SQLException("down", "08001"));
 
         // Act & Assert
@@ -56,17 +67,12 @@ class JdbcActiveTenantRegistryTest {
                 .isThrownBy(() -> new JdbcActiveTenantRegistry(dataSource).isActive("acme"));
     }
 
-    private static DataSource registryWith(String slug) throws SQLException {
-        DataSource dataSource = mock(DataSource.class);
-        Connection connection = mock(Connection.class);
-        Statement statement = mock(Statement.class);
-        ResultSet result = mock(ResultSet.class);
+    private void stubRegistryWith(String slug) throws SQLException {
         when(dataSource.getConnection()).thenReturn(connection);
         when(connection.createStatement()).thenReturn(statement);
         when(statement.executeQuery(anyString())).thenReturn(result);
         when(result.next()).thenReturn(true, false, true, false);
         when(result.getString(1)).thenReturn(slug);
-        return dataSource;
     }
 
     private static Clock clock(AtomicReference<Instant> now) {

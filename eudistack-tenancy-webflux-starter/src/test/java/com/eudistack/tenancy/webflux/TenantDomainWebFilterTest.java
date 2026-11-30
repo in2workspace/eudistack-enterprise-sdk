@@ -23,6 +23,7 @@ import org.springframework.web.server.WebFilterChain;
 import reactor.core.publisher.Hooks;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
+import reactor.test.StepVerifier;
 
 class TenantDomainWebFilterTest {
 
@@ -53,7 +54,7 @@ class TenantDomainWebFilterTest {
         Seen seen = new Seen();
 
         // Act
-        filter(multiTenant()).filter(exchange, seen.chain()).block();
+        StepVerifier.create(filter(multiTenant()).filter(exchange, seen.chain())).verifyComplete();
 
         // Assert
         assertThat(seen.context.get()).isEqualTo("acme");
@@ -70,7 +71,7 @@ class TenantDomainWebFilterTest {
         Seen seen = new Seen();
 
         // Act
-        filter(multiTenant()).filter(exchange, seen.chain()).block();
+        StepVerifier.create(filter(multiTenant()).filter(exchange, seen.chain())).verifyComplete();
 
         // Assert
         assertThat(seen.context.get()).isEqualTo("sandbox");
@@ -85,12 +86,12 @@ class TenantDomainWebFilterTest {
         Seen seen = new Seen();
 
         // Act
-        filter(multiTenant()).filter(exchange, seen.chain()).block();
+        StepVerifier.create(filter(multiTenant()).filter(exchange, seen.chain())).verifyComplete();
 
         // Assert
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(exchange.getResponse().getHeaders().getContentType()).hasToString("application/problem+json");
-        assertThat(exchange.getResponse().getBodyAsString().block()).contains("\"status\":400");
+        assertThat(body(exchange)).contains("\"status\":400");
         assertThat(seen.called.get()).isFalse();
         assertThat(registryReads).hasValue(0);
     }
@@ -106,7 +107,7 @@ class TenantDomainWebFilterTest {
         Seen seen = new Seen();
 
         // Act
-        filter(multiTenant()).filter(exchange, seen.chain()).block();
+        StepVerifier.create(filter(multiTenant()).filter(exchange, seen.chain())).verifyComplete();
 
         // Assert
         assertThat(seen.called.get()).isTrue();
@@ -124,11 +125,11 @@ class TenantDomainWebFilterTest {
         Seen seen = new Seen();
 
         // Act
-        filter(multiTenant()).filter(exchange, seen.chain()).block();
+        StepVerifier.create(filter(multiTenant()).filter(exchange, seen.chain())).verifyComplete();
 
         // Assert
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
-        assertThat(exchange.getResponse().getBodyAsString().block()).contains("\"status\":400").doesNotContain(header);
+        assertThat(body(exchange)).contains("\"status\":400").doesNotContain(header);
         assertThat(seen.called.get()).isFalse();
         assertThat(registryReads).hasValue(0);
     }
@@ -143,10 +144,9 @@ class TenantDomainWebFilterTest {
         MockServerWebExchange healthExchange = exchange(MockServerHttpRequest.get("http://localhost/health"));
         Seen seen = new Seen();
 
-        filter(tenancy).filter(publicExchange, seen.chain()).block();
-
         // Act
-        filter(tenancy).filter(healthExchange, new Seen().chain()).block();
+        StepVerifier.create(filter(tenancy).filter(publicExchange, seen.chain())).verifyComplete();
+        StepVerifier.create(filter(tenancy).filter(healthExchange, new Seen().chain())).verifyComplete();
 
         // Assert
         assertThat(seen.called.get()).isTrue();
@@ -163,7 +163,7 @@ class TenantDomainWebFilterTest {
         Seen seen = new Seen();
 
         // Act
-        filter(multiTenant()).filter(exchange, seen.chain()).block();
+        StepVerifier.create(filter(multiTenant()).filter(exchange, seen.chain())).verifyComplete();
 
         // Assert
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
@@ -178,7 +178,7 @@ class TenantDomainWebFilterTest {
         Seen seen = new Seen();
 
         // Act
-        filter(multiTenant()).filter(exchange, seen.chain()).block();
+        StepVerifier.create(filter(multiTenant()).filter(exchange, seen.chain())).verifyComplete();
 
         // Assert
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
@@ -197,7 +197,7 @@ class TenantDomainWebFilterTest {
         Seen seen = new Seen();
 
         // Act
-        new TenantDomainWebFilter(tenancy, registry).filter(exchange, seen.chain()).block();
+        StepVerifier.create(new TenantDomainWebFilter(tenancy, registry).filter(exchange, seen.chain())).verifyComplete();
 
         // Assert
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
@@ -213,12 +213,12 @@ class TenantDomainWebFilterTest {
         Seen seen = new Seen();
 
         // Act
-        filter(multiTenant()).filter(exchange, seen.chain()).block();
+        StepVerifier.create(filter(multiTenant()).filter(exchange, seen.chain())).verifyComplete();
 
         // Assert
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
         assertThat(exchange.getResponse().getHeaders().getContentType()).hasToString("application/problem+json");
-        assertThat(exchange.getResponse().getBodyAsString().block())
+        assertThat(body(exchange))
                 .contains("\"status\":404").doesNotContain("unknown-tenant");
         assertThat(seen.called.get()).isFalse();
     }
@@ -233,7 +233,7 @@ class TenantDomainWebFilterTest {
         Seen seen = new Seen();
 
         // Act
-        filter(tenancy).filter(exchange, seen.chain()).block();
+        StepVerifier.create(filter(tenancy).filter(exchange, seen.chain())).verifyComplete();
 
         // Assert
         assertThat(seen.context.get()).isEqualTo("unknown-tenant");
@@ -249,12 +249,12 @@ class TenantDomainWebFilterTest {
         ReactiveActiveTenantRegistry down = () -> Mono.error(new IllegalStateException("down"));
 
         // Act
-        new TenantDomainWebFilter(multiTenant(), down).filter(exchange, seen.chain()).block();
+        StepVerifier.create(new TenantDomainWebFilter(multiTenant(), down).filter(exchange, seen.chain())).verifyComplete();
 
         // Assert
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
         assertThat(exchange.getResponse().getHeaders().getContentType()).hasToString("application/problem+json");
-        assertThat(exchange.getResponse().getBodyAsString().block()).contains("\"status\":503");
+        assertThat(body(exchange)).contains("\"status\":503");
         assertThat(seen.called.get()).isFalse();
     }
 
@@ -265,10 +265,11 @@ class TenantDomainWebFilterTest {
                 .header("X-Tenant", "acme"));
         WebFilterChain failing = ex -> Mono.error(new IllegalArgumentException("business"));
 
+        // Act
         Mono<Void> result = filter(multiTenant()).filter(exchange, failing);
 
-        // Act & Assert
-        org.assertj.core.api.Assertions.assertThatIllegalArgumentException().isThrownBy(result::block);
+        // Assert
+        StepVerifier.create(result).expectError(IllegalArgumentException.class).verify();
     }
 
     @Test
@@ -282,7 +283,7 @@ class TenantDomainWebFilterTest {
         Seen seen = new Seen();
 
         // Act
-        new TenantDomainWebFilter(tenancy, registry).filter(exchange, seen.chain()).block();
+        StepVerifier.create(new TenantDomainWebFilter(tenancy, registry).filter(exchange, seen.chain())).verifyComplete();
 
         // Assert
         assertThat(seen.context.get()).isEqualTo("cgcom");
@@ -297,6 +298,15 @@ class TenantDomainWebFilterTest {
 
     private TenantDomainWebFilter filter(EudistackTenancyProperties tenancy) {
         return new TenantDomainWebFilter(tenancy, registry);
+    }
+
+    /** The body the filter wrote, read without blocking. */
+    private static String body(MockServerWebExchange exchange) {
+        AtomicReference<String> body = new AtomicReference<>();
+        StepVerifier.create(exchange.getResponse().getBodyAsString())
+                .consumeNextWith(body::set)
+                .verifyComplete();
+        return body.get();
     }
 
     private static MockServerWebExchange exchange(MockServerHttpRequest.BaseBuilder<?> request) {

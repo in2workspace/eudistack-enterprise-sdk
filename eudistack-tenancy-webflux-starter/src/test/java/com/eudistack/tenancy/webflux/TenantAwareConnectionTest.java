@@ -2,7 +2,7 @@ package com.eudistack.tenancy.webflux;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -22,23 +22,52 @@ import io.r2dbc.spi.Result;
 import io.r2dbc.spi.Statement;
 import io.r2dbc.spi.TransactionDefinition;
 import io.r2dbc.spi.ValidationDepth;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
+@ExtendWith(MockitoExtension.class)
 class TenantAwareConnectionTest {
 
-    private final Connection delegate = mock(Connection.class);
-    private final TenantAwareConnection connection = TenantAwareConnection.wrap(delegate, tenancy());
+    @Mock
+    private Connection delegate;
+    @Mock
+    private TransactionDefinition definition;
+    @Mock
+    private Statement statement;
+    @Mock
+    private Statement setLocal;
+    @Mock
+    private Statement business;
+    @Mock
+    private Result result;
+    @Mock
+    private Batch batch;
+    @Mock
+    private ConnectionMetadata metadata;
+    @Mock(extraInterfaces = Disposable.class)
+    private ConnectionFactory pool;
+    @Mock
+    private ConnectionFactoryMetadata factoryMetadata;
+    @Mock
+    private Connection physical;
+
+    private TenantAwareConnection connection;
+
+    @BeforeEach
+    void wrap() {
+        connection = TenantAwareConnection.wrap(delegate, tenancy());
+    }
 
     @Test
     void beginTransaction_withDefinition_assumesTheTenantAfterBegin() {
         // Arrange
-        TransactionDefinition definition = mock(TransactionDefinition.class);
-        Statement statement = mock(Statement.class);
-        Result result = mock(Result.class);
         when(delegate.beginTransaction(definition)).thenReturn(Mono.empty());
         when(delegate.createStatement(anyString())).thenReturn(statement);
         when(statement.execute()).thenAnswer(invocation -> Flux.just(result));
@@ -85,9 +114,6 @@ class TenantAwareConnectionTest {
     @Test
     void otherMethods_any_delegateToTheConnection() {
         // Arrange
-        Batch batch = mock(Batch.class);
-        Statement statement = mock(Statement.class);
-        ConnectionMetadata metadata = mock(ConnectionMetadata.class);
         Duration timeout = Duration.ofSeconds(3);
         when(delegate.commitTransaction()).thenReturn(Mono.empty());
         when(delegate.createBatch()).thenReturn(batch);
@@ -103,11 +129,9 @@ class TenantAwareConnectionTest {
         when(delegate.setLockWaitTimeout(timeout)).thenReturn(Mono.empty());
         when(delegate.setStatementTimeout(timeout)).thenReturn(Mono.empty());
         when(delegate.setTransactionIsolationLevel(IsolationLevel.SERIALIZABLE)).thenReturn(Mono.empty());
-
-        // Act
         when(delegate.validate(ValidationDepth.LOCAL)).thenReturn(Mono.just(true));
 
-        // Assert
+        // Act & Assert
         assertThat(connection.commitTransaction()).isNotNull();
         assertThat(((io.r2dbc.spi.Wrapped<?>) connection.createBatch()).unwrap()).isSameAs(batch);
         assertThat(connection.createSavepoint("s")).isNotNull();
@@ -130,9 +154,6 @@ class TenantAwareConnectionTest {
     @Test
     void execute_otherTenantThanTheTransaction_failsWithoutReachingTheDelegate() {
         // Arrange
-        Statement setLocal = mock(Statement.class);
-        Statement business = mock(Statement.class);
-        Result result = mock(Result.class);
         when(delegate.beginTransaction()).thenReturn(Mono.empty());
         when(delegate.createStatement(anyString())).thenReturn(setLocal);
         when(delegate.createStatement("SELECT 1")).thenReturn(business);
@@ -161,9 +182,6 @@ class TenantAwareConnectionTest {
     @Test
     void createStatement_fluentCalls_goToTheDelegateAndReturnTheWrapper() {
         // Arrange
-        Statement statement = mock(Statement.class);
-        Batch batch = mock(Batch.class);
-        Result result = mock(Result.class);
         when(delegate.createStatement("SELECT $1")).thenReturn(statement);
         when(delegate.createBatch()).thenReturn(batch);
         when(batch.execute()).thenAnswer(invocation -> Flux.just(result));
@@ -196,9 +214,6 @@ class TenantAwareConnectionTest {
     @Test
     void rollbackTransaction_openTransaction_endsTheTenantCheck() {
         // Arrange
-        Statement setLocal = mock(Statement.class);
-        Statement business = mock(Statement.class);
-        Result result = mock(Result.class);
         when(delegate.beginTransaction()).thenReturn(Mono.empty());
         when(delegate.createStatement(anyString())).thenReturn(setLocal);
         when(delegate.createStatement("SELECT 1")).thenReturn(business);
@@ -219,19 +234,15 @@ class TenantAwareConnectionTest {
     @Test
     void create_pool_wrapsConnectionsAndDisposesThePool() {
         // Arrange
-        ConnectionFactory pool = mock(ConnectionFactory.class, org.mockito.Mockito.withSettings()
-                .extraInterfaces(Disposable.class));
-        ConnectionFactoryMetadata metadata = mock(ConnectionFactoryMetadata.class);
-        Connection physical = mock(Connection.class);
-        when(pool.getMetadata()).thenReturn(metadata);
-        org.mockito.Mockito.doReturn(Mono.just(physical)).when(pool).create();
+        when(pool.getMetadata()).thenReturn(factoryMetadata);
+        doReturn(Mono.just(physical)).when(pool).create();
         TenantAwareConnectionFactory factory = new TenantAwareConnectionFactory(pool, tenancy());
 
         // Act & Assert
         StepVerifier.create(Mono.from(factory.create()))
                 .assertNext(created -> assertThat(created).isInstanceOf(TenantAwareConnection.class))
                 .verifyComplete();
-        assertThat(factory.getMetadata()).isSameAs(metadata);
+        assertThat(factory.getMetadata()).isSameAs(factoryMetadata);
         assertThat(factory.unwrap()).isSameAs(pool);
         factory.close();
         verify((Disposable) pool).dispose();

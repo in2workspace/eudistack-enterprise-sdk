@@ -9,7 +9,7 @@ import com.tngtech.archunit.core.importer.ImportOption;
 import org.junit.jupiter.api.Test;
 
 /** AC-02, SDK-02: the WebFlux starter, and the core it brings, never reach the Servlet stack. */
-class WebfluxStarterArchitectureTest {
+class WebFluxStarterArchitectureTest {
 
     private static final JavaClasses SDK = new ClassFileImporter()
             .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)

@@ -29,6 +29,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestReporter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -306,15 +307,18 @@ class TenantAwareDataSourceIT {
 
     // NFR-1
     @Test
-    void forTenant_openTransaction_takesLessThanOneMillisecond() throws Exception {
+    void forTenant_openTransaction_takesLessThanOneMillisecond(TestReporter reporter) throws Exception {
         // Arrange
+        int warmup = 20;
         int iterations = 200;
         long[] nanos = new long[iterations];
+        // The command TenantConnection runs: both SET LOCAL in a single round trip.
+        String sql = TenantSessionSql.forTenant("a", "a_web");
+
+        // Act
         try (Connection connection = TenancyPostgres.appConnection(); Statement statement = connection.createStatement()) {
             connection.setAutoCommit(false);
-            // The command TenantConnection runs: both SET LOCAL in a single round trip.
-            String sql = TenantSessionSql.forTenant("a", "a_web");
-            for (int i = 0; i < 20; i++) {
+            for (int i = 0; i < warmup; i++) {
                 statement.execute(sql);
             }
             for (int i = 0; i < iterations; i++) {
@@ -324,13 +328,12 @@ class TenantAwareDataSourceIT {
             }
             connection.rollback();
         }
-        Arrays.sort(nanos);
-        long median = nanos[iterations / 2];
-
-        // Act
-        System.out.printf("NFR-1 JDBC: median %d µs, p95 %d µs%n", median / 1_000, nanos[iterations * 95 / 100] / 1_000);
 
         // Assert
+        Arrays.sort(nanos);
+        long median = nanos[iterations / 2];
+        long p95 = nanos[iterations * 95 / 100];
+        reporter.publishEntry("NFR-1 JDBC", "median " + median / 1_000 + " µs, p95 " + p95 / 1_000 + " µs");
         // Design §5.6: if the container does not reach the threshold, the test marks it (aborted, not passed) instead
         // of failing the build. CI on native Linux is the reference measure.
         assumeTrue(median < 1_000_000L, () -> "NFR-1 NOT MET in this environment: median of SET LOCAL ROLE + "
