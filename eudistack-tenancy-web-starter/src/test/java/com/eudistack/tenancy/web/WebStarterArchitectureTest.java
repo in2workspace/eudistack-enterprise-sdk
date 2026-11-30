@@ -1,0 +1,46 @@
+package com.eudistack.tenancy.web;
+
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.importer.ClassFileImporter;
+import com.tngtech.archunit.core.importer.ImportOption;
+
+import org.junit.jupiter.api.Test;
+
+/** AC-02, SDK-02: the Servlet starter, and the core it brings, never reach the reactive stack. */
+class WebStarterArchitectureTest {
+
+    private static final JavaClasses SDK = new ClassFileImporter()
+            .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+            .withImportOption(location -> !location.contains("/testFixtures/") && !location.contains("test-fixtures"))
+            .importPackages("com.eudistack.tenancy");
+
+    @Test
+    void doesNotDependOnSpringWebReactive() {
+        noClasses().should().dependOnClassesThat().resideInAPackage("org.springframework.web.reactive..")
+                .check(SDK);
+    }
+
+    @Test
+    void doesNotDependOnReactorNorR2dbc() {
+        noClasses().should().dependOnClassesThat()
+                .resideInAnyPackage("reactor..", "io.r2dbc..", "org.springframework.r2dbc..")
+                .check(SDK);
+    }
+
+    @Test
+    void doesNotDependOnTheWebFluxStarter() {
+        noClasses().should().dependOnClassesThat().resideInAPackage("com.eudistack.tenancy.webflux..")
+                .allowEmptyShould(true)
+                .check(SDK);
+    }
+
+    @Test
+    void theCoreDoesNotDependOnAnyWebStack() {
+        noClasses().that().resideInAPackage("com.eudistack.tenancy")
+                .should().dependOnClassesThat()
+                .resideInAnyPackage("jakarta.servlet..", "org.springframework.web..", "reactor..", "io.r2dbc..")
+                .check(SDK);
+    }
+}

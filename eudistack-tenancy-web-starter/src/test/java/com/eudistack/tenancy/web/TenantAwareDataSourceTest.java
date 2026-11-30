@@ -1,0 +1,106 @@
+package com.eudistack.tenancy.web;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.util.logging.Logger;
+
+import javax.sql.DataSource;
+
+import com.eudistack.tenancy.EudistackTenancyProperties;
+
+import org.junit.jupiter.api.Test;
+
+class TenantAwareDataSourceTest {
+
+    private final DataSource delegate = mock(DataSource.class);
+    private final TenantAwareDataSource dataSource = new TenantAwareDataSource(delegate, tenancy());
+
+    // ES-05
+    @Test
+    void doesNotLendConnectionsWithOtherCredentials() {
+        assertThatThrownBy(() -> dataSource.getConnection("someone", "else"))
+                .isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void unwrapsToItselfOrToThePool() throws SQLException {
+        when(delegate.isWrapperFor(StringBuilder.class)).thenReturn(true);
+        when(delegate.unwrap(StringBuilder.class)).thenReturn(new StringBuilder("pool"));
+
+        assertThat(dataSource.unwrap(TenantAwareDataSource.class)).isSameAs(dataSource);
+        assertThat(dataSource.isWrapperFor(TenantAwareDataSource.class)).isTrue();
+        assertThat(dataSource.isWrapperFor(StringBuilder.class)).isTrue();
+        assertThat(dataSource.unwrap(StringBuilder.class)).hasToString("pool");
+        assertThat(dataSource.getDelegate()).isSameAs(delegate);
+    }
+
+    @Test
+    void delegatesTheRestToThePool() throws Exception {
+        PrintWriter writer = new PrintWriter(new StringWriter());
+        when(delegate.getLogWriter()).thenReturn(writer);
+        when(delegate.getLoginTimeout()).thenReturn(7);
+        when(delegate.getParentLogger()).thenReturn(Logger.getGlobal());
+
+        dataSource.setLogWriter(writer);
+        dataSource.setLoginTimeout(7);
+
+        verify(delegate).setLogWriter(writer);
+        verify(delegate).setLoginTimeout(7);
+        assertThat(dataSource.getLogWriter()).isSameAs(writer);
+        assertThat(dataSource.getLoginTimeout()).isEqualTo(7);
+        assertThat(dataSource.getParentLogger()).isSameAs(Logger.getGlobal());
+    }
+
+    @Test
+    void theConnectionIsAProxyThatUnwrapsAndDelegates() throws SQLException {
+        Connection physical = mock(Connection.class);
+        when(delegate.getConnection()).thenReturn(physical);
+        when(physical.isWrapperFor(StringBuilder.class)).thenReturn(false);
+        when(physical.getSchema()).thenReturn("public");
+
+        Connection connection = dataSource.getConnection();
+
+        assertThat(connection.unwrap(Connection.class)).isSameAs(connection);
+        assertThat(connection.isWrapperFor(Connection.class)).isTrue();
+        assertThat(connection.isWrapperFor(StringBuilder.class)).isFalse();
+        assertThat(connection.getSchema()).isEqualTo("public");
+        assertThat(connection).isEqualTo(connection).isNotEqualTo(physical);
+        assertThat(connection.hashCode()).isEqualTo(System.identityHashCode(connection));
+        assertThat(connection.toString()).startsWith("TenantConnection[");
+    }
+
+    @Test
+    void anExceptionOfThePoolIsThrownUnwrapped() throws SQLException {
+        Connection physical = mock(Connection.class);
+        when(delegate.getConnection()).thenReturn(physical);
+        SQLException failure = new SQLException("gone", "08003");
+        when(physical.getSchema()).thenThrow(failure);
+
+        Connection connection = dataSource.getConnection();
+
+        assertThatThrownBy(connection::getSchema).isSameAs(failure);
+    }
+
+    // EC-05
+    @Test
+    void runWithTenantRejectsAnInvalidSlugAndLeavesNoTenant() {
+        assertThatIllegalArgumentException().isThrownBy(() -> TenantContext.runWithTenant("ACME", () -> {
+        }));
+        assertThat(TenantContext.current()).isEmpty();
+    }
+
+    private static EudistackTenancyProperties tenancy() {
+        EudistackTenancyProperties tenancy = new EudistackTenancyProperties();
+        tenancy.setSchemaSuffix("_web");
+        return tenancy;
+    }
+}
