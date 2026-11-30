@@ -26,10 +26,14 @@ class JdbcActiveTenantRegistryTest {
 
     @Test
     void isActive_withinSixtySeconds_readsTheRegistryOnce() throws SQLException {
+        // Arrange
         DataSource dataSource = registryWith("acme");
         AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-11-27T10:00:00Z"));
+
+        // Act
         JdbcActiveTenantRegistry registry = new JdbcActiveTenantRegistry(dataSource, clock(now));
 
+        // Assert
         assertThat(registry.isActive("acme")).isTrue();
         assertThat(registry.isActive("other")).isFalse();
         now.set(now.get().plus(Duration.ofSeconds(59)));
@@ -43,9 +47,11 @@ class JdbcActiveTenantRegistryTest {
 
     @Test
     void isActive_registryUnreadable_throwsIllegalState() throws SQLException {
+        // Arrange
         DataSource dataSource = mock(DataSource.class);
         when(dataSource.getConnection()).thenThrow(new SQLException("down", "08001"));
 
+        // Act & Assert
         assertThatIllegalStateException()
                 .isThrownBy(() -> new JdbcActiveTenantRegistry(dataSource).isActive("acme"));
     }

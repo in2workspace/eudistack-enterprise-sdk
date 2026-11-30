@@ -76,9 +76,11 @@ class TenantAwareDataSourceIT {
     // AC-03
     @Test
     void transaction_tenantAOnSchemaOfB_isRejectedWith42501() {
+        // Arrange
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         TransactionTemplate transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
 
+        // Act & Assert
         TenantContext.runWithTenant("a", () -> {
             assertThat(transaction.<String>execute(status -> jdbc.queryForObject("SELECT name FROM item", String.class)))
                     .isEqualTo("a");
@@ -94,7 +96,10 @@ class TenantAwareDataSourceIT {
     // AC-05, NFR-2
     @Test
     void getConnection_afterCommitAndRollback_isThePoolUserAgain() throws Exception {
+        // Arrange
         int pid = backendPid();
+
+        // Act & Assert
         inTenant("a", () -> {
             try (Connection connection = dataSource.getConnection()) {
                 connection.setAutoCommit(false);
@@ -117,18 +122,22 @@ class TenantAwareDataSourceIT {
     // AC-07
     @Test
     void createStatement_autocommit_doesNotAssumeTheRole() {
+        // Act
         inTenant("a", () -> {
             try (Connection connection = dataSource.getConnection()) {
                 assertThatThrownBy(() -> single(connection, "SELECT name FROM a_web.item"))
                         .satisfies(e -> assertThat(sqlState(e)).isEqualTo(INSUFFICIENT_PRIVILEGE));
             }
         });
+
+        // Assert
         assertThat(setLocalCount).hasValue(0);
     }
 
     // EC-03
     @Test
     void transaction_withoutTenant_onlySeesPublic() throws Exception {
+        // Act & Assert
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
             assertThat(single(connection, "SELECT count(*) FROM tenant_registry")).isEqualTo("2");
@@ -143,9 +152,12 @@ class TenantAwareDataSourceIT {
     // EC-04
     @Test
     void transaction_nextTenantOnTheSamePhysicalConnection_seesOnlyItsSchema() throws Exception {
+        // Arrange
         int pid = backendPid();
         inTenant("a", () -> inTransaction(connection -> assertThat(single(connection, "SELECT name FROM item"))
                 .isEqualTo("a")));
+
+        // Act & Assert
         inTenant("b", () -> {
             try (Connection connection = dataSource.getConnection()) {
                 connection.setAutoCommit(false);
@@ -162,19 +174,23 @@ class TenantAwareDataSourceIT {
     // EC-05
     @Test
     void runWithTenant_jobOutsideARequest_assumesTheTenantRole() {
+        // Arrange
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         TransactionTemplate transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
 
+        // Act
         TenantContext.runWithTenant("b", () -> assertThat(transaction.<String>execute(status ->
                 jdbc.queryForObject("SELECT current_user || ':' || (SELECT name FROM item)", String.class)))
                 .isEqualTo("role_tenant_b:b"));
 
+        // Assert
         assertThat(TenantContext.current()).isEmpty();
     }
 
     // EC-06
     @Test
     void prepareStatement_severalInOneTransaction_assumesTheRoleOnceBeforeTheFirst() {
+        // Act & Assert
         inTenant("a", () -> {
             try (Connection connection = dataSource.getConnection()) {
                 connection.setAutoCommit(false);
@@ -211,9 +227,11 @@ class TenantAwareDataSourceIT {
     // B1: one transaction cannot carry the work of two tenants
     @Test
     void prepareStatement_otherTenantInTheSameTransaction_throwsBeforeReachingTheDatabase() {
+        // Arrange
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         TransactionTemplate transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
 
+        // Act & Assert
         assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
             TenantContext.runWithTenant("a", () ->
                     assertThat(jdbc.queryForObject("SELECT name FROM item", String.class)).isEqualTo("a"));
@@ -228,9 +246,11 @@ class TenantAwareDataSourceIT {
     // EC-13: a transaction that began as tenant a cannot go on without tenant, and it is rolled back
     @Test
     void prepareStatement_noTenantAfterTenantA_throwsAndTheTransactionIsRolledBack() {
+        // Arrange
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         TransactionTemplate transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
 
+        // Act & Assert
         assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
             TenantContext.runWithTenant("a", () -> jdbc.update("INSERT INTO item (name) VALUES ('ec13-a')"));
             jdbc.queryForObject("SELECT count(*) FROM tenant_registry", Integer.class);
@@ -246,9 +266,11 @@ class TenantAwareDataSourceIT {
     // B1: a transaction that began without tenant cannot take one later
     @Test
     void prepareStatement_tenantAfterAStatementWithoutTenant_throws() {
+        // Arrange
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         TransactionTemplate transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
 
+        // Act & Assert
         assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
             jdbc.queryForObject("SELECT count(*) FROM tenant_registry", Integer.class);
             TenantContext.runWithTenant("a", () -> jdbc.queryForObject("SELECT name FROM item", String.class));
@@ -260,7 +282,10 @@ class TenantAwareDataSourceIT {
     // ES-02, NFR-2
     @Test
     void prepareStatement_setLocalFails_throwsAndThePhysicalConnectionIsEvicted() throws Exception {
+        // Arrange
         int pid = backendPid();
+
+        // Act
         inTenant("zz", () -> {
             try (Connection connection = dataSource.getConnection()) {
                 connection.setAutoCommit(false);
@@ -274,6 +299,7 @@ class TenantAwareDataSourceIT {
             }
         });
 
+        // Assert
         assertThat(backendPid()).isNotEqualTo(pid);
         assertPoolUser(backendPid());
     }
@@ -281,6 +307,7 @@ class TenantAwareDataSourceIT {
     // NFR-1
     @Test
     void forTenant_openTransaction_takesLessThanOneMillisecond() throws Exception {
+        // Arrange
         int iterations = 200;
         long[] nanos = new long[iterations];
         try (Connection connection = TenancyPostgres.appConnection(); Statement statement = connection.createStatement()) {
@@ -299,8 +326,11 @@ class TenantAwareDataSourceIT {
         }
         Arrays.sort(nanos);
         long median = nanos[iterations / 2];
+
+        // Act
         System.out.printf("NFR-1 JDBC: median %d µs, p95 %d µs%n", median / 1_000, nanos[iterations * 95 / 100] / 1_000);
 
+        // Assert
         // Design §5.6: if the container does not reach the threshold, the test marks it (aborted, not passed) instead
         // of failing the build. CI on native Linux is the reference measure.
         assumeTrue(median < 1_000_000L, () -> "NFR-1 NOT MET in this environment: median of SET LOCAL ROLE + "
@@ -309,8 +339,10 @@ class TenantAwareDataSourceIT {
 
     @Test
     void isActive_poolUser_readsTheRegistry() {
+        // Act
         JdbcActiveTenantRegistry registry = new JdbcActiveTenantRegistry(dataSource);
 
+        // Assert
         assertThat(registry.isActive("a")).isTrue();
         assertThat(registry.isActive("zz")).isFalse();
     }

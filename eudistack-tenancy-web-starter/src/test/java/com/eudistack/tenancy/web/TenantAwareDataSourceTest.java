@@ -27,15 +27,20 @@ class TenantAwareDataSourceTest {
     // ES-05
     @Test
     void getConnection_otherCredentials_throwsUnsupportedOperation() {
+        // Act & Assert
         assertThatThrownBy(() -> dataSource.getConnection("someone", "else"))
                 .isInstanceOf(UnsupportedOperationException.class);
     }
 
     @Test
     void unwrap_selfOrPoolType_returnsMatchingObject() throws SQLException {
+        // Arrange
         when(delegate.isWrapperFor(StringBuilder.class)).thenReturn(true);
+
+        // Act
         when(delegate.unwrap(StringBuilder.class)).thenReturn(new StringBuilder("pool"));
 
+        // Assert
         assertThat(dataSource.unwrap(TenantAwareDataSource.class)).isSameAs(dataSource);
         assertThat(dataSource.isWrapperFor(TenantAwareDataSource.class)).isTrue();
         assertThat(dataSource.isWrapperFor(StringBuilder.class)).isTrue();
@@ -45,14 +50,18 @@ class TenantAwareDataSourceTest {
 
     @Test
     void otherMethods_any_delegateToThePool() throws Exception {
+        // Arrange
         PrintWriter writer = new PrintWriter(new StringWriter());
         when(delegate.getLogWriter()).thenReturn(writer);
         when(delegate.getLoginTimeout()).thenReturn(7);
         when(delegate.getParentLogger()).thenReturn(Logger.getGlobal());
 
         dataSource.setLogWriter(writer);
+
+        // Act
         dataSource.setLoginTimeout(7);
 
+        // Assert
         verify(delegate).setLogWriter(writer);
         verify(delegate).setLoginTimeout(7);
         assertThat(dataSource.getLogWriter()).isSameAs(writer);
@@ -62,13 +71,16 @@ class TenantAwareDataSourceTest {
 
     @Test
     void getConnection_proxy_unwrapsAndDelegates() throws SQLException {
+        // Arrange
         Connection physical = mock(Connection.class);
         when(delegate.getConnection()).thenReturn(physical);
         when(physical.isWrapperFor(StringBuilder.class)).thenReturn(false);
         when(physical.getSchema()).thenReturn("public");
 
+        // Act
         Connection connection = dataSource.getConnection();
 
+        // Assert
         assertThat(connection.unwrap(Connection.class)).isSameAs(connection);
         assertThat(connection.isWrapperFor(Connection.class)).isTrue();
         assertThat(connection.isWrapperFor(StringBuilder.class)).isFalse();
@@ -80,6 +92,7 @@ class TenantAwareDataSourceTest {
 
     @Test
     void getConnection_poolThrows_throwsTheOriginalException() throws SQLException {
+        // Arrange
         Connection physical = mock(Connection.class);
         when(delegate.getConnection()).thenReturn(physical);
         SQLException failure = new SQLException("gone", "08003");
@@ -87,12 +100,14 @@ class TenantAwareDataSourceTest {
 
         Connection connection = dataSource.getConnection();
 
+        // Act & Assert
         assertThatThrownBy(connection::getSchema).isSameAs(failure);
     }
 
     // EC-05
     @Test
     void runWithTenant_invalidSlug_throwsAndLeavesNoTenant() {
+        // Act & Assert
         assertThatIllegalArgumentException().isThrownBy(() -> TenantContext.runWithTenant("ACME", () -> {
         }));
         assertThat(TenantContext.current()).isEmpty();

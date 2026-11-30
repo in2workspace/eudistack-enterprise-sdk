@@ -9,6 +9,7 @@ class TenantTransactionsTest {
 
     @Test
     void requireSameTenant_sameTenant_passes() {
+        // Act & Assert
         assertThatCode(() -> TenantTransactions.requireSameTenant("acme", "acme")).doesNotThrowAnyException();
         assertThatCode(() -> TenantTransactions.requireSameTenant(TenantTransactions.NO_TENANT,
                 TenantTransactions.NO_TENANT)).doesNotThrowAnyException();
@@ -16,6 +17,7 @@ class TenantTransactionsTest {
 
     @Test
     void requireSameTenant_otherTenant_throwsNamingBoth() {
+        // Act & Assert
         assertThatIllegalStateException()
                 .isThrownBy(() -> TenantTransactions.requireSameTenant("acme", "other"))
                 .withMessageContaining("'acme'").withMessageContaining("'other'");
@@ -23,6 +25,7 @@ class TenantTransactionsTest {
 
     @Test
     void requireSameTenant_tenantAfterNone_throws() {
+        // Act & Assert
         assertThatIllegalStateException()
                 .isThrownBy(() -> TenantTransactions.requireSameTenant(TenantTransactions.NO_TENANT, "acme"))
                 .withMessageContaining("'none'");

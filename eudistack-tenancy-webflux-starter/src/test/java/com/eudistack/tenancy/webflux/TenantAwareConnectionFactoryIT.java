@@ -72,6 +72,7 @@ class TenantAwareConnectionFactoryIT {
     // AC-04
     @Test
     void transaction_tenantAOnSchemaOfB_isRejectedWith42501() {
+        // Act & Assert
         StepVerifier.create(TenantReactiveContext.runWithTenant("a", transactional.transactional(
                         text("SELECT name FROM item"))))
                 .expectNext("a")
@@ -91,8 +92,10 @@ class TenantAwareConnectionFactoryIT {
     // AC-06, NFR-2
     @Test
     void create_afterCommitAndRollback_isThePoolUserAgain() {
+        // Arrange
         String pid = text("SELECT pg_backend_pid()::text").block();
 
+        // Act & Assert
         StepVerifier.create(TenantReactiveContext.runWithTenant("a", transactional.transactional(
                         text("SELECT current_user::text"))))
                 .expectNext("role_tenant_a")
@@ -109,6 +112,7 @@ class TenantAwareConnectionFactoryIT {
     // AC-08
     @Test
     void execute_outsideATransaction_doesNotAssumeTheRole() {
+        // Act & Assert
         StepVerifier.create(TenantReactiveContext.runWithTenant("a", text("SELECT name FROM a_flux.item")))
                 .expectErrorSatisfies(e -> assertThat(sqlState(e)).isEqualTo(INSUFFICIENT_PRIVILEGE))
                 .verify();
@@ -117,6 +121,7 @@ class TenantAwareConnectionFactoryIT {
     // EC-02
     @Test
     void transaction_withoutTenant_onlySeesPublic() {
+        // Act & Assert
         StepVerifier.create(transactional.transactional(
                         text("SELECT count(*)::text FROM tenant_registry")
                                 .zipWith(text("SELECT current_user::text"))
@@ -136,8 +141,10 @@ class TenantAwareConnectionFactoryIT {
     // EC-04
     @Test
     void transaction_nextTenantOnTheSamePhysicalConnection_seesOnlyItsSchema() {
+        // Arrange
         String pid = text("SELECT pg_backend_pid()::text").block();
 
+        // Act & Assert
         StepVerifier.create(TenantReactiveContext.runWithTenant("a", transactional.transactional(
                         text("SELECT name FROM item"))))
                 .expectNext("a")
@@ -155,8 +162,10 @@ class TenantAwareConnectionFactoryIT {
     // EC-05
     @Test
     void runWithTenant_jobOutsideARequest_assumesTheTenantRole() {
+        // Arrange
         Mono<String> job = transactional.transactional(text("SELECT current_user || ':' || (SELECT name FROM item)"));
 
+        // Act & Assert
         StepVerifier.create(TenantReactiveContext.runWithTenant("b", job))
                 .expectNext("role_tenant_b:b")
                 .verifyComplete();
@@ -166,10 +175,12 @@ class TenantAwareConnectionFactoryIT {
     // B1: one transaction cannot carry the work of two tenants
     @Test
     void execute_otherTenantInTheSameTransaction_failsAndRollsBack() {
+        // Arrange
         String pid = text("SELECT pg_backend_pid()::text").block();
         Mono<String> work = client.sql("INSERT INTO item (name) VALUES ('from-a')").fetch().rowsUpdated()
                 .then(TenantReactiveContext.runWithTenant("b", text("SELECT name FROM item")));
 
+        // Act & Assert
         StepVerifier.create(TenantReactiveContext.runWithTenant("a", transactional.transactional(work)))
                 .expectErrorSatisfies(e -> assertThat(e)
                         .isInstanceOf(IllegalStateException.class)
@@ -187,10 +198,12 @@ class TenantAwareConnectionFactoryIT {
     // EC-13: a transaction that began as tenant a cannot go on without tenant
     @Test
     void execute_noTenantAfterTenantA_failsAndRollsBack() {
+        // Arrange
         Mono<String> work = client.sql("INSERT INTO item (name) VALUES ('ec13-a')").fetch().rowsUpdated()
                 .then(text("SELECT count(*)::text FROM tenant_registry")
                         .contextWrite(context -> context.delete(com.eudistack.tenancy.TenantContextKeys.TENANT)));
 
+        // Act & Assert
         StepVerifier.create(TenantReactiveContext.runWithTenant("a", transactional.transactional(work)))
                 .expectErrorSatisfies(e -> assertThat(e)
                         .isInstanceOf(IllegalStateException.class)
@@ -205,9 +218,11 @@ class TenantAwareConnectionFactoryIT {
     // B1: a transaction that began without tenant cannot take one later
     @Test
     void execute_tenantInsideATransactionWithoutTenant_fails() {
+        // Arrange
         Mono<String> work = text("SELECT count(*)::text FROM tenant_registry")
                 .then(TenantReactiveContext.runWithTenant("a", text("SELECT name FROM item")));
 
+        // Act & Assert
         StepVerifier.create(transactional.transactional(work))
                 .expectErrorSatisfies(e -> assertThat(e)
                         .isInstanceOf(IllegalStateException.class)
@@ -218,8 +233,10 @@ class TenantAwareConnectionFactoryIT {
     // ES-01, NFR-2
     @Test
     void beginTransaction_setLocalFails_propagatesAndThePhysicalConnectionIsDiscarded() {
+        // Arrange
         String pid = text("SELECT pg_backend_pid()::text").block();
 
+        // Act & Assert
         StepVerifier.create(TenantReactiveContext.runWithTenant("zz", transactional.transactional(
                         text("SELECT 1::text"))))
                 .expectErrorSatisfies(e -> {
@@ -237,6 +254,7 @@ class TenantAwareConnectionFactoryIT {
     // ES-01: the ROLLBACK reaches PostgreSQL before the physical connection is closed
     @Test
     void beginTransaction_setLocalFails_rollsBackOnTheRealConnection() {
+        // Arrange
         java.util.concurrent.atomic.AtomicInteger rollbacks = new java.util.concurrent.atomic.AtomicInteger();
         ConnectionFactory counting = new ConnectionFactory() {
             @Override
@@ -263,6 +281,7 @@ class TenantAwareConnectionFactoryIT {
         TenantAwareConnectionFactory direct = new TenantAwareConnectionFactory(counting, tenancy);
         TransactionalOperator operator = TransactionalOperator.create(new R2dbcTransactionManager(direct));
 
+        // Act & Assert
         StepVerifier.create(TenantReactiveContext.runWithTenant("zz", operator.transactional(
                         DatabaseClient.create(direct).sql("SELECT 1").fetch().rowsUpdated())))
                 .expectErrorSatisfies(e -> assertThat(sqlState(e)).isEqualTo("22023"))
@@ -273,6 +292,7 @@ class TenantAwareConnectionFactoryIT {
     // NFR-1
     @Test
     void forTenant_openTransaction_takesLessThanOneMillisecond() {
+        // Arrange
         String sql = TenantSessionSql.forTenant("a", "a_flux");
         int iterations = 200;
         long[] nanos;
@@ -297,8 +317,11 @@ class TenantAwareConnectionFactoryIT {
         }
         Arrays.sort(nanos);
         long median = nanos[iterations / 2];
+
+        // Act
         System.out.printf("NFR-1 R2DBC: median %d µs, p95 %d µs%n", median / 1_000, nanos[iterations * 95 / 100] / 1_000);
 
+        // Assert
         // Design §5.6: if the container does not reach the threshold, the test marks it (aborted, not passed) instead
         // of failing the build. CI on native Linux is the reference measure.
         assumeTrue(median < 1_000_000L, () -> "NFR-1 NOT MET in this environment: median of SET LOCAL ROLE + "
@@ -307,6 +330,7 @@ class TenantAwareConnectionFactoryIT {
 
     @Test
     void activeTenants_poolUser_readsTheRegistry() {
+        // Act & Assert
         StepVerifier.create(new R2dbcActiveTenantRegistry(factory).activeTenants())
                 .assertNext(slugs -> assertThat(slugs).contains("a", "b").doesNotContain("zz"))
                 .verifyComplete();

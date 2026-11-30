@@ -18,12 +18,14 @@ class WebStarterArchitectureTest {
 
     @Test
     void sdkClasses_servletStarter_doNotDependOnSpringWebReactive() {
+        // Act & Assert
         noClasses().should().dependOnClassesThat().resideInAPackage("org.springframework.web.reactive..")
                 .check(SDK);
     }
 
     @Test
     void sdkClasses_servletStarter_doNotDependOnReactorNorR2dbc() {
+        // Act & Assert
         noClasses().should().dependOnClassesThat()
                 .resideInAnyPackage("reactor..", "io.r2dbc..", "org.springframework.r2dbc..")
                 .check(SDK);
@@ -31,6 +33,7 @@ class WebStarterArchitectureTest {
 
     @Test
     void sdkClasses_servletStarter_doNotDependOnTheWebFluxStarter() {
+        // Act & Assert
         noClasses().should().dependOnClassesThat().resideInAPackage("com.eudistack.tenancy.webflux..")
                 .allowEmptyShould(true)
                 .check(SDK);
@@ -38,6 +41,7 @@ class WebStarterArchitectureTest {
 
     @Test
     void coreClasses_any_doNotDependOnAnyWebStack() {
+        // Act & Assert
         noClasses().that().resideInAPackage("com.eudistack.tenancy")
                 .should().dependOnClassesThat()
                 .resideInAnyPackage("jakarta.servlet..", "org.springframework.web..", "reactor..", "io.r2dbc..")

@@ -13,30 +13,35 @@ class TenantSessionSqlTest {
     // EC-01
     @Test
     void setRole_validSlug_quotesTheTenantRole() {
+        // Act & Assert
         assertThat(TenantSessionSql.setRole("acme-1")).isEqualTo("SET LOCAL ROLE \"role_tenant_acme-1\"");
     }
 
     // EC-01
     @Test
     void setSearchPath_validSchema_quotesItAndKeepsPublic() {
+        // Act & Assert
         assertThat(TenantSessionSql.setSearchPath("acme-1_issuer"))
                 .isEqualTo("SET LOCAL search_path TO \"acme-1_issuer\", public");
     }
 
     @Test
     void forTenant_validIdentifiers_joinsBothStatements() {
+        // Act & Assert
         assertThat(TenantSessionSql.forTenant("acme", "acme_issuer"))
                 .isEqualTo("SET LOCAL ROLE \"role_tenant_acme\"; SET LOCAL search_path TO \"acme_issuer\", public");
     }
 
     @Test
     void forTenant_invalidIdentifier_throwsIllegalArgument() {
+        // Act & Assert
         assertThatIllegalArgumentException().isThrownBy(() -> TenantSessionSql.forTenant("Acme", "acme_issuer"));
         assertThatIllegalArgumentException().isThrownBy(() -> TenantSessionSql.forTenant("acme", "acme\"_issuer"));
     }
 
     @Test
     void setPublicSearchPath_always_hasNoTenantSchema() {
+        // Act & Assert
         assertThat(TenantSessionSql.setPublicSearchPath()).isEqualTo("SET LOCAL search_path TO public");
     }
 
@@ -44,6 +49,7 @@ class TenantSessionSqlTest {
     @ParameterizedTest
     @ValueSource(strings = {"Acme", "acme\"", "acme'; RESET ROLE; --"})
     void setRole_invalidSlug_throwsIllegalArgument(String slug) {
+        // Act & Assert
         assertThatIllegalArgumentException().isThrownBy(() -> TenantSessionSql.setRole(slug));
     }
 
@@ -51,11 +57,13 @@ class TenantSessionSqlTest {
     @NullAndEmptySource
     @ValueSource(strings = {"Acme_issuer", "acme\"_issuer", "1acme", "a.b"})
     void setSearchPath_invalidSchema_throwsIllegalArgument(String schema) {
+        // Act & Assert
         assertThatIllegalArgumentException().isThrownBy(() -> TenantSessionSql.setSearchPath(schema));
     }
 
     @Test
     void requireSchema_fixedSchema_returnsIt() {
+        // Act & Assert
         assertThat(TenantSessionSql.requireSchema("cgcom_adapter")).isEqualTo("cgcom_adapter");
     }
 }

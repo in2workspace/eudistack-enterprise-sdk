@@ -35,6 +35,7 @@ class TenantAwareConnectionTest {
 
     @Test
     void beginTransaction_withDefinition_assumesTheTenantAfterBegin() {
+        // Arrange
         TransactionDefinition definition = mock(TransactionDefinition.class);
         Statement statement = mock(Statement.class);
         Result result = mock(Result.class);
@@ -43,6 +44,7 @@ class TenantAwareConnectionTest {
         when(statement.execute()).thenAnswer(invocation -> Flux.just(result));
         when(result.getRowsUpdated()).thenReturn(Mono.just(0L));
 
+        // Act & Assert
         StepVerifier.create(TenantReactiveContext.runWithTenant("acme",
                         Mono.from(connection.beginTransaction(definition))))
                 .verifyComplete();
@@ -53,10 +55,12 @@ class TenantAwareConnectionTest {
 
     @Test
     void beginTransaction_invalidTenantInContext_failsBeforeAnySql() {
+        // Arrange
         when(delegate.beginTransaction()).thenReturn(Mono.empty());
         when(delegate.rollbackTransaction()).thenReturn(Mono.empty());
         when(delegate.close()).thenReturn(Mono.empty());
 
+        // Act & Assert
         StepVerifier.create(Mono.from(connection.beginTransaction())
                         .contextWrite(context -> context.put("tenantDomain", "Bad\"Slug")))
                 .expectError(IllegalArgumentException.class)
@@ -69,8 +73,10 @@ class TenantAwareConnectionTest {
 
     @Test
     void close_twice_closesTheDelegateOnce() {
+        // Arrange
         when(delegate.close()).thenReturn(Mono.empty());
 
+        // Act & Assert
         StepVerifier.create(Mono.from(connection.close()).then(Mono.from(connection.close()))).verifyComplete();
 
         verify(delegate, times(1)).close();
@@ -78,6 +84,7 @@ class TenantAwareConnectionTest {
 
     @Test
     void otherMethods_any_delegateToTheConnection() {
+        // Arrange
         Batch batch = mock(Batch.class);
         Statement statement = mock(Statement.class);
         ConnectionMetadata metadata = mock(ConnectionMetadata.class);
@@ -96,8 +103,11 @@ class TenantAwareConnectionTest {
         when(delegate.setLockWaitTimeout(timeout)).thenReturn(Mono.empty());
         when(delegate.setStatementTimeout(timeout)).thenReturn(Mono.empty());
         when(delegate.setTransactionIsolationLevel(IsolationLevel.SERIALIZABLE)).thenReturn(Mono.empty());
+
+        // Act
         when(delegate.validate(ValidationDepth.LOCAL)).thenReturn(Mono.just(true));
 
+        // Assert
         assertThat(connection.commitTransaction()).isNotNull();
         assertThat(((io.r2dbc.spi.Wrapped<?>) connection.createBatch()).unwrap()).isSameAs(batch);
         assertThat(connection.createSavepoint("s")).isNotNull();
@@ -119,6 +129,7 @@ class TenantAwareConnectionTest {
     // B1
     @Test
     void execute_otherTenantThanTheTransaction_failsWithoutReachingTheDelegate() {
+        // Arrange
         Statement setLocal = mock(Statement.class);
         Statement business = mock(Statement.class);
         Result result = mock(Result.class);
@@ -129,6 +140,7 @@ class TenantAwareConnectionTest {
         when(result.getRowsUpdated()).thenReturn(Mono.just(0L));
         when(delegate.commitTransaction()).thenReturn(Mono.empty());
 
+        // Act & Assert
         StepVerifier.create(TenantReactiveContext.runWithTenant("acme", Mono.from(connection.beginTransaction())))
                 .verifyComplete();
         StepVerifier.create(TenantReactiveContext.runWithTenant("other",
@@ -148,6 +160,7 @@ class TenantAwareConnectionTest {
 
     @Test
     void createStatement_fluentCalls_goToTheDelegateAndReturnTheWrapper() {
+        // Arrange
         Statement statement = mock(Statement.class);
         Batch batch = mock(Batch.class);
         Result result = mock(Result.class);
@@ -155,7 +168,10 @@ class TenantAwareConnectionTest {
         when(delegate.createBatch()).thenReturn(batch);
         when(batch.execute()).thenAnswer(invocation -> Flux.just(result));
 
+        // Act
         Statement wrapped = connection.createStatement("SELECT $1");
+
+        // Assert
         assertThat(wrapped.bind(0, "x")).isSameAs(wrapped);
         assertThat(wrapped.bind("$1", "x")).isSameAs(wrapped);
         assertThat(wrapped.bindNull(0, String.class)).isSameAs(wrapped);
@@ -179,6 +195,7 @@ class TenantAwareConnectionTest {
 
     @Test
     void rollbackTransaction_openTransaction_endsTheTenantCheck() {
+        // Arrange
         Statement setLocal = mock(Statement.class);
         Statement business = mock(Statement.class);
         Result result = mock(Result.class);
@@ -190,6 +207,7 @@ class TenantAwareConnectionTest {
         when(result.getRowsUpdated()).thenReturn(Mono.just(0L));
         when(delegate.rollbackTransaction()).thenReturn(Mono.empty());
 
+        // Act & Assert
         StepVerifier.create(Mono.from(connection.beginTransaction())).verifyComplete();
         StepVerifier.create(Mono.from(connection.rollbackTransaction())).verifyComplete();
 
@@ -200,6 +218,7 @@ class TenantAwareConnectionTest {
 
     @Test
     void create_pool_wrapsConnectionsAndDisposesThePool() {
+        // Arrange
         ConnectionFactory pool = mock(ConnectionFactory.class, org.mockito.Mockito.withSettings()
                 .extraInterfaces(Disposable.class));
         ConnectionFactoryMetadata metadata = mock(ConnectionFactoryMetadata.class);
@@ -208,6 +227,7 @@ class TenantAwareConnectionTest {
         org.mockito.Mockito.doReturn(Mono.just(physical)).when(pool).create();
         TenantAwareConnectionFactory factory = new TenantAwareConnectionFactory(pool, tenancy());
 
+        // Act & Assert
         StepVerifier.create(Mono.from(factory.create()))
                 .assertNext(created -> assertThat(created).isInstanceOf(TenantAwareConnection.class))
                 .verifyComplete();
@@ -219,6 +239,7 @@ class TenantAwareConnectionTest {
 
     @Test
     void current_contextWithOrWithoutTenant_returnsTheTenantOrEmpty() {
+        // Act & Assert
         StepVerifier.create(TenantReactiveContext.runWithTenant("acme", TenantReactiveContext.current()))
                 .expectNext("acme")
                 .verifyComplete();

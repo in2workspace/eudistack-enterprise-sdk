@@ -21,6 +21,7 @@ class WebTenancyAutoConfigurationTest {
 
     @Test
     void autoConfiguration_servletApplication_wrapsDataSourceAndRegistersFilter() {
+        // Act & Assert
         new WebApplicationContextRunner()
                 .withConfiguration(CONFIGURATIONS)
                 .withBean("dataSource", DataSource.class, () -> mock(DataSource.class))
@@ -36,6 +37,7 @@ class WebTenancyAutoConfigurationTest {
 
     @Test
     void autoConfiguration_filterProperties_reachTheFilter() {
+        // Act & Assert
         new WebApplicationContextRunner()
                 .withConfiguration(CONFIGURATIONS)
                 .withBean("dataSource", DataSource.class, () -> mock(DataSource.class))
@@ -53,6 +55,7 @@ class WebTenancyAutoConfigurationTest {
 
     @Test
     void autoConfiguration_noWebApplication_onlyWrapsDataSource() {
+        // Act & Assert
         new ApplicationContextRunner()
                 .withConfiguration(CONFIGURATIONS)
                 .withBean("dataSource", DataSource.class, () -> mock(DataSource.class))
@@ -66,6 +69,7 @@ class WebTenancyAutoConfigurationTest {
 
     @Test
     void autoConfiguration_noSchemaModel_failsToStart() {
+        // Act & Assert
         new ApplicationContextRunner()
                 .withConfiguration(CONFIGURATIONS)
                 .withBean("dataSource", DataSource.class, () -> mock(DataSource.class))
@@ -74,6 +78,7 @@ class WebTenancyAutoConfigurationTest {
 
     @Test
     void autoConfiguration_noDataSource_registersNothing() {
+        // Act & Assert
         new WebApplicationContextRunner()
                 .withConfiguration(CONFIGURATIONS)
                 .run(context -> {

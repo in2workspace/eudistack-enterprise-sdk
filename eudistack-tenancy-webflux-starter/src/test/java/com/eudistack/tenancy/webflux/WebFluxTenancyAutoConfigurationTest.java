@@ -19,6 +19,7 @@ class WebFluxTenancyAutoConfigurationTest {
 
     @Test
     void autoConfiguration_reactiveApplication_wrapsFactoryAndRegistersFilter() {
+        // Act & Assert
         new ReactiveWebApplicationContextRunner()
                 .withConfiguration(CONFIGURATIONS)
                 .withBean("connectionFactory", ConnectionFactory.class, () -> mock(ConnectionFactory.class))
@@ -34,6 +35,7 @@ class WebFluxTenancyAutoConfigurationTest {
 
     @Test
     void autoConfiguration_filterProperties_reachTheFilter() {
+        // Act & Assert
         new ReactiveWebApplicationContextRunner()
                 .withConfiguration(CONFIGURATIONS)
                 .withBean("connectionFactory", ConnectionFactory.class, () -> mock(ConnectionFactory.class))
@@ -51,6 +53,7 @@ class WebFluxTenancyAutoConfigurationTest {
 
     @Test
     void autoConfiguration_noWebApplication_onlyWrapsFactory() {
+        // Act & Assert
         new ApplicationContextRunner()
                 .withConfiguration(CONFIGURATIONS)
                 .withBean("connectionFactory", ConnectionFactory.class, () -> mock(ConnectionFactory.class))
@@ -64,6 +67,7 @@ class WebFluxTenancyAutoConfigurationTest {
 
     @Test
     void autoConfiguration_noSchemaModel_failsToStart() {
+        // Act & Assert
         new ApplicationContextRunner()
                 .withConfiguration(CONFIGURATIONS)
                 .withBean("connectionFactory", ConnectionFactory.class, () -> mock(ConnectionFactory.class))
@@ -72,6 +76,7 @@ class WebFluxTenancyAutoConfigurationTest {
 
     @Test
     void autoConfiguration_noConnectionFactory_registersNothing() {
+        // Act & Assert
         new ReactiveWebApplicationContextRunner()
                 .withConfiguration(CONFIGURATIONS)
                 .run(context -> {

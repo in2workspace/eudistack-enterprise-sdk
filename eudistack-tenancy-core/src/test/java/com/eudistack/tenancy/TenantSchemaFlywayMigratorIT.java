@@ -36,6 +36,7 @@ class TenantSchemaFlywayMigratorIT {
     // AC-09
     @Test
     void run_twice_leavesTheSamePrivilegesAndNoneOnTheHistory() throws Exception {
+        // Arrange
         TenancyPostgres.tenantRole("a", true);
         TenancyPostgres.registry(Map.of("a", "active"));
         TenantSchemaFlywayMigrator migrator = migrator(multiTenant());
@@ -43,8 +44,11 @@ class TenantSchemaFlywayMigratorIT {
         migrator.run(new DefaultApplicationArguments());
         List<String> afterFirst = privileges("a_mig");
         migrator.run(new DefaultApplicationArguments());
+
+        // Act
         List<String> afterSecond = privileges("a_mig");
 
+        // Assert
         assertThat(afterSecond).isEqualTo(afterFirst);
         assertThat(String.join("\n", afterFirst))
                 .contains("schema|a_mig|").contains("role_tenant_a=U/")
@@ -59,11 +63,13 @@ class TenantSchemaFlywayMigratorIT {
     // AC-09
     @Test
     void run_activeTenant_tenantRoleReadsAndWritesTheMigratedTables() throws Exception {
+        // Arrange
         TenancyPostgres.tenantRole("a", true);
         TenancyPostgres.registry(Map.of("a", "active"));
 
         migrator(multiTenant()).run(new DefaultApplicationArguments());
 
+        // Act & Assert
         try (Connection connection = TenancyPostgres.appConnection()) {
             connection.setAutoCommit(false);
             try (Statement statement = connection.createStatement()) {
@@ -83,12 +89,15 @@ class TenantSchemaFlywayMigratorIT {
     // EC-08
     @Test
     void run_activeAndInactiveTenants_migratesOnlyActiveAsTheFlywayUser() throws Exception {
+        // Arrange
         TenancyPostgres.tenantRole("a", true);
         TenancyPostgres.tenantRole("c", true);
         TenancyPostgres.registry(Map.of("a", "active", "c", "inactive"));
 
+        // Act
         migrator(multiTenant()).run(new DefaultApplicationArguments());
 
+        // Assert
         assertThat(schemaOwner("a_mig")).isEqualTo(TenancyPostgres.FLYWAY_USER);
         assertThat(tableOwner("a_mig", "item")).isEqualTo(TenancyPostgres.FLYWAY_USER);
         // The grantor of every privilege of the tenant role is the Flyway user.
@@ -101,14 +110,17 @@ class TenantSchemaFlywayMigratorIT {
     // EC-08
     @Test
     void run_noActiveTenant_migratesNothing() throws Exception {
+        // Act
         migrator(multiTenant()).run(new DefaultApplicationArguments());
 
+        // Assert
         assertThat(schemaOwner("a_mig")).isNull();
     }
 
     // EC-07
     @Test
     void run_singleTenant_migratesOnlyTheFixedSchemaWithoutReadingTheRegistry() throws Exception {
+        // Arrange
         TenancyPostgres.tenantRole("cgcom", true);
         // An active tenant without role: reading the registry would make the run fail.
         TenancyPostgres.registry(Map.of("zz", "active"));
@@ -116,8 +128,10 @@ class TenantSchemaFlywayMigratorIT {
         tenancy.setFixedTenant("cgcom");
         tenancy.setSchemaOverride("cgcom_adapter");
 
+        // Act
         migrator(tenancy).run(new DefaultApplicationArguments());
 
+        // Assert
         assertThat(schemaOwner("cgcom_adapter")).isEqualTo(TenancyPostgres.FLYWAY_USER);
         assertThat(String.join("\n", privileges("cgcom_adapter"))).contains("role_tenant_cgcom=arwd/");
         assertThat(schemaOwner("zz_mig")).isNull();
@@ -126,9 +140,11 @@ class TenantSchemaFlywayMigratorIT {
     // ES-03
     @Test
     void run_tenantRoleMissing_failsBeforeMigratingAndDoesNotCreateIt() throws Exception {
+        // Arrange
         TenancyPostgres.registry(Map.of("d", "active"));
         TenantSchemaFlywayMigrator migrator = migrator(multiTenant());
 
+        // Act & Assert
         assertThatIllegalStateException()
                 .isThrownBy(() -> migrator.run(new DefaultApplicationArguments()))
                 .withMessageContaining("role_tenant_d")
@@ -140,10 +156,12 @@ class TenantSchemaFlywayMigratorIT {
     // ES-03
     @Test
     void run_poolUserNotMember_failsAndDoesNotGrantTheRole() throws Exception {
+        // Arrange
         TenancyPostgres.tenantRole("e", false);
         TenancyPostgres.registry(Map.of("e", "active"));
         TenantSchemaFlywayMigrator migrator = migrator(multiTenant());
 
+        // Act & Assert
         assertThatIllegalStateException()
                 .isThrownBy(() -> migrator.run(new DefaultApplicationArguments()))
                 .withMessageContaining("role_tenant_e")
@@ -154,9 +172,11 @@ class TenantSchemaFlywayMigratorIT {
     // ES-03: a GRANT that PostgreSQL rejects is not swallowed
     @Test
     void grantSchemaPrivileges_schemaOfAnotherOwner_throwsThePostgresError() throws Exception {
+        // Arrange
         TenancyPostgres.tenantRole("a", true);
         TenancyPostgres.superuser("CREATE SCHEMA foreign_owned; CREATE TABLE foreign_owned.t (id INT);");
 
+        // Act & Assert
         try (Connection connection = admin()) {
             assertThatThrownBy(() -> TenantSchemaFlywayMigrator.grantSchemaPrivileges(connection, "a", "foreign_owned"))
                     .isInstanceOf(SQLException.class)
