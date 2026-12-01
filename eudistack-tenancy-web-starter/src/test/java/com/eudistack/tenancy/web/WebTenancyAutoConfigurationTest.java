@@ -86,4 +86,58 @@ class WebTenancyAutoConfigurationTest {
                     assertThat(context).doesNotHaveBean(FilterRegistrationBean.class);
                 });
     }
+
+    // EC-05
+    @Test
+    void autoConfiguration_noDataSource_registersNoJdbcObservation() {
+        // Act & Assert
+        new ApplicationContextRunner()
+                .withConfiguration(CONFIGURATIONS)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).doesNotHaveBean(JdbcObservationConfiguration.class);
+                });
+    }
+
+    @Test
+    void autoConfiguration_dataSource_registersTheJdbcObservation() {
+        // Act & Assert
+        new ApplicationContextRunner()
+                .withConfiguration(CONFIGURATIONS)
+                .withBean("dataSource", DataSource.class, () -> mock(DataSource.class))
+                .withPropertyValues("eudistack.tenancy.schema-suffix=_verifier")
+                .run(context -> {
+                    assertThat(context).hasSingleBean(JdbcObservationConfiguration.class);
+                    assertThat(context.getBean(net.ttddyy.observation.boot.autoconfigure
+                            .DataSourceProxyCreationStrategy.class)
+                            .shouldCreateProxy(context.getBean(DataSource.class), "dataSource")).isTrue();
+                    assertThat(context.getBean(net.ttddyy.observation.boot.autoconfigure
+                            .DataSourceProxyCreationStrategy.class)
+                            .shouldCreateProxy(mock(DataSource.class), "other")).isFalse();
+                });
+    }
+
+    // EC-03
+    @Test
+    void autoConfiguration_dataSourceAlreadyWrappingTenancy_isNotWrappedAgain() throws Exception {
+        // Arrange: a proxy the service built itself around a TenantAwareDataSource.
+        DataSource proxy = mock(DataSource.class);
+        org.mockito.Mockito.when(proxy.isWrapperFor(TenantAwareDataSource.class)).thenReturn(true);
+
+        // Act & Assert
+        new ApplicationContextRunner()
+                .withConfiguration(CONFIGURATIONS)
+                .withBean("dataSource", DataSource.class, () -> proxy)
+                .withPropertyValues("eudistack.tenancy.schema-suffix=_verifier")
+                .run(context -> assertThat(context.getBean(DataSource.class)).isSameAs(proxy));
+    }
+
+    @Test
+    void autoConfiguration_tenancyPostProcessor_runsBeforeUnorderedOnes() {
+        // Act & Assert
+        new ApplicationContextRunner()
+                .withConfiguration(CONFIGURATIONS)
+                .run(context -> assertThat(context.getBean("tenantAwareDataSourcePostProcessor"))
+                        .isInstanceOf(org.springframework.core.Ordered.class));
+    }
 }
