@@ -6,6 +6,30 @@ Todos los cambios relevantes de este repositorio se anotan aquí. El formato sig
 
 ### Added
 
+- `eudistack-observability-starter` (EUD-379): un canal gRPC único hacia `OTEL_COLLECTOR_GRPC_URL` (por defecto `http://127.0.0.1:4317`; TLS si la URL es `https`; puerto 4317 si no trae) para trazas, métricas (paso de 5 s) y registros, encendidas con `MANAGEMENT_OTLP_TRACING_EXPORT_ENABLED`, `MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED` y `MANAGEMENT_OTLP_LOGGING_EXPORT_ENABLED`, apagadas por defecto. El canal solo se abre con una señal encendida y se cierra con el contexto. Las métricas usan un `OtlpMetricsSender` gRPC que Spring Boot conecta a su `OtlpMeterRegistry`; trazas y registros, exportadores OTLP gRPC sobre el mismo canal con el emisor de grpc-java en vez del de OkHttp. `MANAGEMENT_OTLP_GRPC_TRACING_ENABLED` no enciende nada.
+- Defaults de Actuator con la precedencia más baja (un valor del servicio gana): propagación `w3c`, `metrics.enable.all` con la denylist de `jvm.buffer`, `jvm.classes`, `jvm.compilation`, las de `jvm.gc.*` y `tasks.scheduled.execution.active`, percentiles 0.5, 0.95 y 0.99 de `http.server.requests` entre 10 ms y 5 s, `health` y `prometheus` en la raíz y el muestreo de `OTEL_SAMPLING_PROBABILITY` (por defecto `1.0`). `TenantObservationFilter` etiqueta cada observación con `tenant` (`platform` sin tenant), nunca con `tenant.id`.
+- `eudistack-logback-base.xml`: texto en el perfil `local` y un objeto JSON por línea en el resto (`logstash-logback-encoder` 9.0) con `service.name`, `tenantDomain`, `tenant`, `trace_id` y `span_id`, y el appender OTLP (`opentelemetry-logback-appender-1.0` 2.15.0-alpha, desde INFO), que se conecta al SDK si la exportación de registros está encendida y se retira si no.
+- `PersonalDataMask`, la única máscara: JWT, credencial tras `Bearer`, `Basic` o `DPoP`, correos (también con `%40`), contraseña, secreto, token, API key, OTP, PIN y `tx_code` por su clave, NIE, DNI y número de 9 dígitos. Corre en el texto, en cada valor del JSON y en el registro OTLP, también sobre el MDC, los argumentos y la excepción con sus causas y suprimidas. `eudistack.observability.mask.extra-patterns` añade patrones después de la base, que no se puede desactivar; un patrón que no compila para el arranque nombrando su índice.
+- Starter Servlet: span JDBC con `datasource-micrometer` 1.5.0, solo si hay un bean `DataSource` y solo sobre el `TenantAwareDataSource`, por fuera de él. Un span por sentencia con `db.query.text` (la sentencia con sus `?`) y `tenantDomain`, sin valores ligados ni spans de conexión o de resultado, fijado en código. Cada conexión del pool Hikari arranca con `logServerErrorDetail=false` si el servicio no lo fija.
+- Starter Servlet: cada bean `Executor` se envuelve para que la tarea lleve el `traceId`, el `spanId`, el MDC y el tenant del hilo que la envía, y no los deje a la siguiente. Cubre un executor que llama a `initialize()` dentro de su `@Bean` y conserva el tipo del bean. `@ExcludeFromContextPropagation` deja fuera un executor de infraestructura.
+- Starter WebFlux: span R2DBC con `r2dbc-proxy` por fuera del `TenantAwareConnectionFactory`, con `db.query.text` (la sentencia con sus marcadores), `tenantDomain` del Reactor Context, sin valores ligados ni eventos por fila, y el error con su tipo y su primera línea enmascarada, sin el `Detail` del servidor. La observación R2DBC propia de Spring Boot queda fuera (`AutoConfigurationImportFilter`) para no duplicar el span.
+- Starter WebFlux: el starter activa `Hooks.enableAutomaticContextPropagation()` y registra el accessor de `tenantDomain` con un bean, en lugar del bloque estático; el servicio ya no necesita `spring.reactor.context-propagation=auto`.
+- Los dos filtros de tenant dejan el slug en el contexto de la observación del servidor, del que sale la etiqueta `tenant` del span raíz y de `http.server.requests`.
+- El BOM restringe además `eudistack-observability-starter`, `logstash-logback-encoder` 9.0, `opentelemetry-logback-appender-1.0` 2.15.0-alpha, `opentelemetry-proto` 1.5.0-alpha, `datasource-micrometer-spring-boot` y `datasource-micrometer-opentelemetry` 1.5.0 y `r2dbc-proxy` 1.1.6.RELEASE. No importa el BOM de instrumentación de OpenTelemetry: `opentelemetry-api` sigue en la versión de Spring Boot.
+
+### Changed
+
+- Los dos starters de tenancy dependen de `eudistack-observability-starter`. El bean `DataSource` o `ConnectionFactory` que ven los repositorios es el proxy de observación, con la conexión de tenancy debajo y el pool debajo de esta.
+- Los postprocesadores de tenancy son `Ordered` y corren antes que los de observación; no envuelven un bean que ya envuelve la conexión de tenancy.
+- `verifyStackIsolation` falla también si un starter deja de traer el módulo de observabilidad, si el starter WebFlux trae `datasource-micrometer`, o si el módulo de observabilidad trae un stack web o un proxy de base de datos.
+
+### Notas
+
+- `logstash-logback-encoder` 9.0 usa Jackson 3 (`tools.jackson`), que convive con el Jackson 2 de Spring Boot 3.5.
+- El span JDBC empieza al ejecutar la sentencia, y el `SET LOCAL` de la tenancy corre al prepararla: el span no incluye ese tiempo (EUD-379, pendiente del Tech Lead).
+
+### Added (EUD-378, versión `0.2.0`, aún sin publicar)
+
 - Repositorio multimódulo con Gradle Kotlin DSL, Java 25 y el BOM de Spring Boot 3.5.11: `eudistack-sdk-bom`, `eudistack-tenancy-core`, `eudistack-tenancy-web-starter` y `eudistack-tenancy-webflux-starter`, todos en la versión `0.2.0` (EUD-378). El POM publicado lleva las versiones resueltas y no importa el BOM de Spring Boot: el SDK no impone una línea de Boot al servicio.
 - `eudistack-sdk-bom` (`java-platform`) restringe los módulos públicos a la versión del repositorio. No incluye `auditoria-spring-boot-starter`, que sigue en su repositorio privado con su propia versión.
 - CI de PR con `./gradlew check` y publicación en GitHub Packages al subir un tag `v<versión>`, que comprueba que el tag coincide con la versión y que el commit está en `main`.
