@@ -15,9 +15,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.MDC;
+import org.springframework.http.server.observation.ServerRequestObservationContext;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.web.filter.ServerHttpObservationFilter;
 
 class TenantDomainFilterTest {
 
@@ -44,6 +46,23 @@ class TenantDomainFilterTest {
         assertThat(seen.mdc.get()).isEqualTo("acme");
         assertThat(TenantContext.current()).isEmpty();
         assertThat(MDC.get(TenantContextKeys.TENANT)).isNull();
+    }
+
+    // AC-12
+    @Test
+    void doFilter_serverObservation_carriesTheTenantForTheRootSpan() throws Exception {
+        // Arrange
+        MockHttpServletRequest request = request("/api/credentials");
+        request.addHeader("X-Tenant", "acme");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        ServerRequestObservationContext observation = new ServerRequestObservationContext(request, response);
+        request.setAttribute(ServerHttpObservationFilter.CURRENT_OBSERVATION_CONTEXT_ATTRIBUTE, observation);
+
+        // Act
+        new TenantDomainFilter(multiTenant(), registry).doFilter(request, response, new MockFilterChain());
+
+        // Assert
+        assertThat((String) observation.get(TenantContextKeys.TENANT)).isEqualTo("acme");
     }
 
     // EC-10

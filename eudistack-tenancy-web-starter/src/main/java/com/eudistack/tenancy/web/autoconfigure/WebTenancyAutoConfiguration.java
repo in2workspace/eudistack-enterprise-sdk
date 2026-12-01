@@ -5,6 +5,7 @@ import javax.sql.DataSource;
 import com.eudistack.tenancy.EudistackTenancyProperties;
 import com.eudistack.tenancy.autoconfigure.TenancyCoreAutoConfiguration;
 import com.eudistack.tenancy.web.ActiveTenantRegistry;
+import com.eudistack.tenancy.web.ContextPropagatingExecutorPostProcessor;
 import com.eudistack.tenancy.web.JdbcActiveTenantRegistry;
 import com.eudistack.tenancy.web.TenantAwareDataSource;
 import com.eudistack.tenancy.web.TenantDomainFilter;
@@ -22,8 +23,9 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 
 /**
- * Servlet/JDBC tenancy: every {@link DataSource} bean is wrapped in a {@link TenantAwareDataSource}, and in a Servlet
- * web application the {@link TenantDomainFilter} is registered.
+ * Servlet/JDBC tenancy: every {@link DataSource} bean is wrapped in a {@link TenantAwareDataSource}, every
+ * {@link java.util.concurrent.Executor} bean propagates the context of the sender to its tasks, and in a Servlet web
+ * application the {@link TenantDomainFilter} is registered.
  */
 @AutoConfiguration(after = TenancyCoreAutoConfiguration.class,
         afterName = "org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration")
@@ -45,6 +47,13 @@ public class WebTenancyAutoConfiguration {
                 return bean;
             }
         };
+    }
+
+    /** Design AD-6: every Executor bean carries the trace, the MDC and the tenant of the sender to its tasks. */
+    @Bean
+    @ConditionalOnMissingBean
+    static ContextPropagatingExecutorPostProcessor contextPropagatingExecutorPostProcessor() {
+        return new ContextPropagatingExecutorPostProcessor();
     }
 
     @Bean

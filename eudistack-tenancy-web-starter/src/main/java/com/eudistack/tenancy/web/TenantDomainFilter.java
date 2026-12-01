@@ -18,11 +18,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.filter.ServerHttpObservationFilter;
 
 /**
  * Resolves the tenant of a request once, with {@link TenantResolver}, and publishes it for the rest of the chain: in
- * {@link TenantContext}, in the MDC and in the request attribute {@link #TENANT_ATTRIBUTE}, all under
- * {@code tenantDomain}. A missing or malformed tenant is answered with 400, an unknown or inactive one with 404, and
+ * {@link TenantContext}, in the MDC, in the request attribute {@link #TENANT_ATTRIBUTE} and in the context of the server
+ * observation, all under {@code tenantDomain}. A missing or malformed tenant is answered with 400, an unknown or inactive one with 404, and
  * an unreadable registry with 503, always with a fixed problem document. Paths of
  * {@code eudistack.tenancy.exclude-paths} are not filtered.
  */
@@ -70,6 +71,9 @@ public class TenantDomainFilter extends OncePerRequestFilter {
     private static void withTenant(String tenant, HttpServletRequest request, HttpServletResponse response,
                                    FilterChain chain) throws ServletException, IOException {
         request.setAttribute(TENANT_ATTRIBUTE, tenant);
+        // The root span and http.server.requests are tagged from here: the observation ends after the chain.
+        ServerHttpObservationFilter.findObservationContext(request)
+                .ifPresent(observation -> observation.put(TenantContextKeys.TENANT, tenant));
         String previous = MDC.get(TenantContextKeys.TENANT);
         MDC.put(TenantContextKeys.TENANT, tenant);
         try {

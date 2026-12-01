@@ -17,6 +17,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.http.server.reactive.ServerHttpResponse;
+import org.springframework.http.server.reactive.observation.ServerRequestObservationContext;
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.WebFilterChain;
@@ -24,7 +25,8 @@ import reactor.core.publisher.Mono;
 
 /**
  * Resolves the tenant of a request once, with {@link TenantResolver}, and writes it in the Reactor Context under
- * {@link TenantContextKeys#TENANT} for the rest of the chain, and in the exchange attribute of the same name. The MDC
+ * {@link TenantContextKeys#TENANT} for the rest of the chain, in the exchange attribute of the same name and in the
+ * context of the server observation, from which the observability starter tags the root span. The MDC
  * follows the Reactor Context through the {@code tenantDomain} accessor that the auto-configuration registers. A
  * missing or malformed tenant is answered with 400, an unknown or inactive one with 404, and an unreadable registry
  * with 503, always with a fixed problem document. Paths of {@code eudistack.tenancy.exclude-paths} are not filtered.
@@ -85,6 +87,9 @@ public class TenantDomainWebFilter implements WebFilter, Ordered {
             case TenantResolution.OK -> {
                 String tenant = resolution.slug();
                 exchange.getAttributes().put(TenantContextKeys.TENANT, tenant);
+                // The root span and http.server.requests are tagged from here: the observation ends after the chain.
+                ServerRequestObservationContext.findCurrent(exchange.getAttributes())
+                        .ifPresent(observation -> observation.put(TenantContextKeys.TENANT, tenant));
                 yield chain.filter(exchange).contextWrite(context -> context.put(TenantContextKeys.TENANT, tenant));
             }
             case TenantResolution.NOT_FOUND ->

@@ -18,6 +18,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.MDC;
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.server.reactive.observation.ServerRequestObservationContext;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.web.server.WebFilterChain;
@@ -36,14 +37,31 @@ class TenantDomainWebFilterTest {
 
     @BeforeAll
     static void automaticContextPropagation() {
-        // As spring.reactor.context-propagation=auto does in a service; the accessor is the auto-configuration's.
-        new com.eudistack.tenancy.webflux.autoconfigure.WebFluxTenancyAutoConfiguration();
-        Hooks.enableAutomaticContextPropagation();
+        // What the auto-configuration does through its ReactorTenantPropagation bean.
+        ReactorTenantPropagation.register();
     }
 
     @AfterAll
     static void resetHooks() {
         Hooks.disableAutomaticContextPropagation();
+    }
+
+    // AC-12
+    @Test
+    void filter_serverObservation_carriesTheTenantForTheRootSpan() {
+        // Arrange
+        MockServerWebExchange exchange = exchange(MockServerHttpRequest.get("http://localhost/api/credentials")
+                .header("X-Tenant", "acme"));
+        ServerRequestObservationContext observation = new ServerRequestObservationContext(exchange.getRequest(),
+                exchange.getResponse(), exchange.getAttributes());
+        exchange.getAttributes().put(ServerRequestObservationContext.CURRENT_OBSERVATION_CONTEXT_ATTRIBUTE,
+                observation);
+
+        // Act
+        StepVerifier.create(filter(multiTenant()).filter(exchange, new Seen().chain())).verifyComplete();
+
+        // Assert
+        assertThat((String) observation.get(TenantContextKeys.TENANT)).isEqualTo("acme");
     }
 
     // EC-09

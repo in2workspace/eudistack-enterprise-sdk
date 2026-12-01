@@ -28,6 +28,7 @@ class WebFluxTenancyAutoConfigurationTest {
                     assertThat(context.getBean(ConnectionFactory.class))
                             .isInstanceOf(TenantAwareConnectionFactory.class);
                     assertThat(context).hasSingleBean(ReactiveActiveTenantRegistry.class);
+                    assertThat(context).hasSingleBean(ReactorTenantPropagation.class);
                     assertThat(context.getBean(TenantDomainWebFilter.class).getOrder())
                             .isEqualTo(TenantDomainWebFilter.ORDER);
                 });

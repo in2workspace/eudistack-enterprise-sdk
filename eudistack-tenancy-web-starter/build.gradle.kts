@@ -9,6 +9,8 @@ dependencies {
     api(project(":eudistack-tenancy-core"))
     api("org.springframework:spring-web")
     implementation("org.slf4j:slf4j-api")
+    // The Micrometer snapshot that the executor wrapper carries to the worker thread (design AD-6).
+    implementation("io.micrometer:context-propagation")
     // The servlet container is the service's: compiled against, never brought.
     compileOnly("jakarta.servlet:jakarta.servlet-api")
     annotationProcessor("org.springframework.boot:spring-boot-autoconfigure-processor")
