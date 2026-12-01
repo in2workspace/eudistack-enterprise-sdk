@@ -26,13 +26,13 @@ import reactor.core.publisher.Mono;
  * <p>{@code beginTransaction} runs {@code BEGIN} and then, in one round trip, {@code SET LOCAL ROLE} and
  * {@code SET LOCAL search_path}; without tenant, {@code SET LOCAL ROLE NONE} and
  * {@code SET LOCAL search_path TO public, pg_temp}. The tenant is read when the transaction begins, not when the
- * connection is taken from the pool. If the {@code SET LOCAL} fails, the
- * transaction is rolled back, the physical connection is closed so the pool discards it, the pooled connection is
- * released and the error propagates.
+ * connection is taken from the pool. If the {@code SET LOCAL} fails, the transaction is rolled back, the physical
+ * connection is closed so the pool discards it, the pooled connection is released and the error propagates.
  *
  * <p>A transaction keeps the tenant it began with: every statement and batch of the transaction checks, when it
  * executes, that the subscriber's context still has that tenant, and fails with {@link IllegalStateException} before
- * reaching the database if not. Outside a transaction nothing is checked (the pool user cannot read business tables).
+ * reaching the database if not. Outside a transaction nothing is checked or set: on a clean session the pool user
+ * cannot read business tables, but session state left on the connection by a fault still applies.
  * Every other method goes to the delegate unchanged.
  */
 final class TenantAwareConnection implements Connection, Wrapped<Connection> {

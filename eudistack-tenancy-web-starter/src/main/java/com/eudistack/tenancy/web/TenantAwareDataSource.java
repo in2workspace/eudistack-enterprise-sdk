@@ -14,7 +14,9 @@ import com.eudistack.tenancy.EudistackTenancyProperties;
  * Wraps the pool so that every transaction acts as the tenant of {@link TenantContext}: on the first statement after
  * {@code setAutoCommit(false)} the connection runs {@code SET LOCAL ROLE} and {@code SET LOCAL search_path}. Both end
  * with the transaction, so the connection goes back to the pool as the pool user. Taking a connection from the pool
- * does not touch the session; a statement in autocommit runs as the pool user and cannot read business tables.
+ * does not touch the session, and a statement in autocommit runs no {@code SET LOCAL}: on a clean session it runs as
+ * the pool user and cannot read business tables. A session-level {@code SET ROLE} or {@code SET search_path} left on
+ * the connection by a fault would still apply to it; only a transaction overrides that state.
  */
 public final class TenantAwareDataSource implements DataSource {
 

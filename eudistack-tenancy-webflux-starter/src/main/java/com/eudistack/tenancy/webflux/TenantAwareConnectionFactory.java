@@ -13,8 +13,10 @@ import reactor.core.publisher.Mono;
 /**
  * Wraps the pool so that every transaction acts as the tenant of the Reactor Context: at the end of
  * {@code beginTransaction} the connection runs {@code SET LOCAL ROLE} and {@code SET LOCAL search_path}. Both end with
- * the transaction. {@code create()} does not touch the session; a statement outside a transaction runs as the pool
- * user and cannot read business tables.
+ * the transaction. {@code create()} does not touch the session, and a statement outside a transaction runs no
+ * {@code SET LOCAL}: on a clean session it runs as the pool user and cannot read business tables. A session-level
+ * {@code SET ROLE} or {@code SET search_path} left on the connection by a fault would still apply to it; only a
+ * transaction overrides that state.
  */
 public final class TenantAwareConnectionFactory implements ConnectionFactory, Wrapped<ConnectionFactory>,
         AutoCloseable {
