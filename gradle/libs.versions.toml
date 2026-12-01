@@ -5,8 +5,22 @@ spring-dependency-management = "1.1.7"
 archunit = "1.4.1"
 checkstyle = "10.20.1"
 jacoco = "0.8.14"
+# Observability (0.3.0, design-sdk-observabilidad.md §5.1): the versions the four core services already run.
+grpc = "1.69.0"
+opentelemetry-proto = "1.5.0-alpha"
+# Paired with the opentelemetry-api of Boot 3.5.11 (1.49.0). The instrumentation BOM is not imported: it would
+# raise the API above the one Boot governs (design §8).
+opentelemetry-logback-appender = "2.15.0-alpha"
+logstash-logback-encoder = "9.0"
+datasource-micrometer = "1.5.0"
 
 [libraries]
 spring-boot-dependencies = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
 spring-dependency-management-plugin = { module = "io.spring.gradle:dependency-management-plugin", version.ref = "spring-dependency-management" }
+grpc-bom = { module = "io.grpc:grpc-bom", version.ref = "grpc" }
+opentelemetry-proto = { module = "io.opentelemetry.proto:opentelemetry-proto", version.ref = "opentelemetry-proto" }
+opentelemetry-logback-appender = { module = "io.opentelemetry.instrumentation:opentelemetry-logback-appender-1.0", version.ref = "opentelemetry-logback-appender" }
+logstash-logback-encoder = { module = "net.logstash.logback:logstash-logback-encoder", version.ref = "logstash-logback-encoder" }
+datasource-micrometer-spring-boot = { module = "net.ttddyy.observation:datasource-micrometer-spring-boot", version.ref = "datasource-micrometer" }
+datasource-micrometer-opentelemetry = { module = "net.ttddyy.observation:datasource-micrometer-opentelemetry", version.ref = "datasource-micrometer" }
 archunit-junit5 = { module = "com.tngtech.archunit:archunit-junit5", version.ref = "archunit" }

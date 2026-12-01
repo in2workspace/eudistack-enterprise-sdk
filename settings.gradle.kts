@@ -16,6 +16,7 @@ rootProject.name = "eudistack-enterprise-sdk"
 include(
     "eudistack-sdk-bom",
     "eudistack-tenancy-core",
+    "eudistack-observability-starter",
     "eudistack-tenancy-web-starter",
     "eudistack-tenancy-webflux-starter",
 )
