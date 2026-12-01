@@ -1,15 +1,16 @@
 # eudistack-enterprise-sdk
 
-SDK público de plataforma de EUDIStack. Publica la tenancy por rol de PostgreSQL: cada transacción de negocio ejecuta `SET LOCAL ROLE "role_tenant_<slug>"` y `SET LOCAL search_path` al esquema del servicio, y al confirmar o deshacer la conexión vuelve al usuario del pool.
+SDK público de plataforma de EUDIStack. Publica la tenancy por rol de PostgreSQL: cada transacción de negocio ejecuta `SET LOCAL ROLE "role_tenant_<slug>"` y `SET LOCAL search_path` al esquema del servicio, y al confirmar o deshacer la conexión vuelve al usuario del pool. Desde la `0.3.0` publica también la observabilidad común: exportación OTLP gRPC de trazas, métricas y registros, Logback con máscara de datos personales y un span por sentencia SQL.
 
 | Módulo | Coordenada | Para qué |
 |--------|------------|----------|
 | BOM | `com.eudistack:eudistack-sdk-bom` | Una versión para todos los módulos públicos |
 | Tenancy core | `com.eudistack:eudistack-tenancy-core` | Slug, SQL de `SET LOCAL`, propiedades y migrador Flyway |
-| Starter Servlet | `com.eudistack:eudistack-tenancy-web-starter` | Servlet/JDBC: `ScopedValue`, filtro y `DataSource` |
-| Starter WebFlux | `com.eudistack:eudistack-tenancy-webflux-starter` | WebFlux/R2DBC: Reactor Context, filtro y `ConnectionFactory` |
+| Observabilidad | `com.eudistack:eudistack-observability-starter` | Exportador OTLP gRPC, defaults de Actuator, Logback base y máscara |
+| Starter Servlet | `com.eudistack:eudistack-tenancy-web-starter` | Servlet/JDBC: `ScopedValue`, filtro, `DataSource`, span JDBC y propagación a executores |
+| Starter WebFlux | `com.eudistack:eudistack-tenancy-webflux-starter` | WebFlux/R2DBC: Reactor Context, filtro, `ConnectionFactory` y span R2DBC |
 
-Un servicio usa uno solo de los dos starters. La auditoría no forma parte de este SDK: se declara aparte `com.eudistack:auditoria-spring-boot-starter`, del repositorio privado `eudistack-platform-audit-starter`.
+Un servicio usa uno solo de los dos starters, y el starter trae el módulo de observabilidad: el servicio no lo declara. La auditoría no forma parte de este SDK: se declara aparte `com.eudistack:auditoria-spring-boot-starter`, del repositorio privado `eudistack-platform-audit-starter`.
 
 ## Consumo
 
@@ -46,7 +47,37 @@ dependencies {
 
 Toda lectura o escritura de negocio va dentro de una transacción: fuera de ella el pool no asume el rol y PostgreSQL la rechaza. Un trabajo sin petición abre `TenantContext.runWithTenant(slug, ...)` (Servlet) o `TenantReactiveContext.runWithTenant(slug, ...)` (WebFlux) y dentro abre la transacción. Una transacción es de un solo tenant: si dentro de ella cambia el tenant del contexto, la siguiente sentencia falla con `IllegalStateException`.
 
-En WebFlux, el MDC lleva `tenantDomain` si el servicio tiene `spring.reactor.context-propagation=auto`. En Servlet, el tenant vive en un `ScopedValue` del hilo de la petición: un despacho asíncrono o de error, o un executor propio, corre sin tenant (la base rechaza sus consultas de negocio) y tiene que volver a entrar por `TenantContext.runWithTenant`.
+## Observabilidad
+
+| Propiedad o variable | Valor |
+|----------------------|-------|
+| `OTEL_COLLECTOR_GRPC_URL` | URL del colector. Por defecto `http://127.0.0.1:4317`. Con `https` el canal usa TLS; sin puerto, el 4317 |
+| `MANAGEMENT_OTLP_TRACING_EXPORT_ENABLED` | `false` por defecto. Enciende la exportación de trazas |
+| `MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED` | `false` por defecto. Enciende la de métricas, cada 5 s |
+| `MANAGEMENT_OTLP_LOGGING_EXPORT_ENABLED` | `false` por defecto. Enciende la de registros, desde INFO |
+| `OTEL_SAMPLING_PROBABILITY` | Muestreo de trazas. Por defecto `1.0` |
+| `eudistack.observability.mask.extra-patterns` | Expresiones regulares que se enmascaran además de la base. Una que no compile para el arranque |
+| `spring.application.name` | Es el `service.name` |
+
+Las tres señales salen por un solo canal gRPC, que se abre solo si una está encendida y se cierra con el contexto. El starter fija los defaults de Actuator (propagación `w3c`, `metrics.enable.all` con la denylist de JVM, percentiles de `http.server.requests`, `health` y `prometheus` en la raíz) con la precedencia más baja: un valor del servicio gana.
+
+El `logback-spring.xml` del servicio solo incluye la base y no define appenders:
+
+```xml
+<configuration>
+    <include resource="eudistack-logback-base.xml"/>
+</configuration>
+```
+
+En el perfil `local` la línea sale en texto; en el resto, un objeto JSON por línea con `service.name`, `tenantDomain`, `tenant` (`platform` sin tenant), `trace_id` y `span_id`. El texto, el JSON y el registro OTLP pasan por la misma máscara: JWT, credencial tras `Bearer`, `Basic` o `DPoP`, correos (también con `%40`), contraseña, secreto, token, API key, OTP, PIN y `tx_code` por su clave, NIE, DNI y número de 9 dígitos (colegiado). La base no se puede desactivar.
+
+Cada starter abre un span por sentencia de negocio, por fuera de la conexión de tenancy: `db.query.text` con la sentencia y sus marcadores, nunca los valores ligados, y `tenantDomain` (`platform` sin tenant). No hay span de conexión ni de lectura del resultado. El starter Servlet arranca cada conexión del pool con `logServerErrorDetail=false`, para que el `Detail` de un error de PostgreSQL no lleve valores de la fila. El starter WebFlux deja fuera la observación R2DBC propia de Spring Boot, que duplicaría el span.
+
+## Contexto entre hilos
+
+En WebFlux, el starter activa `Hooks.enableAutomaticContextPropagation()` y el MDC lleva `tenantDomain`, `traceId` y `spanId` al cambiar de scheduler; el servicio no necesita `spring.reactor.context-propagation=auto`.
+
+En Servlet, el tenant vive en un `ScopedValue` del hilo de la petición. El starter envuelve cada bean `Executor`: una tarea enviada lleva el `traceId`, el `spanId`, el MDC y el tenant del hilo que la envía, y no se los deja a la tarea siguiente del mismo hilo. Funciona también con un executor que llama a `initialize()` dentro de su método `@Bean`, y el bean conserva su tipo. Un executor de infraestructura que no deba heredar el contexto se marca con `@ExcludeFromContextPropagation`, en el método `@Bean` o en la clase. Un despacho asíncrono o de error, o un executor que no sea un bean, corre sin tenant y tiene que volver a entrar por `TenantContext.runWithTenant`.
 
 ## Resolución del tenant
 
@@ -68,4 +99,4 @@ Los cuerpos de error son fijos y no repiten el valor recibido. Las rutas de `exc
 
 La publicación en GitHub Packages solo la hace el workflow `Publish`, al subir un tag `v<versión>` sobre un commit de `main`. La versión está en `build.gradle.kts` y es la misma para el BOM y los módulos.
 
-Diseño: `design-sdk-multimodulo.md` y `aislamiento-base-de-datos-por-rol-de-tenant.md`, en la documentación de la plataforma.
+Diseño: `design-sdk-multimodulo.md`, `aislamiento-base-de-datos-por-rol-de-tenant.md` y `design-sdk-observabilidad.md`, en la documentación de la plataforma.
