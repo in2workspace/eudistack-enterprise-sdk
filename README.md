@@ -28,7 +28,7 @@ repositories {
 }
 
 dependencies {
-    implementation(platform("com.eudistack:eudistack-sdk-bom:0.2.0"))
+    implementation(platform("com.eudistack:eudistack-sdk-bom:0.3.0"))
     implementation("com.eudistack:eudistack-tenancy-webflux-starter")
 }
 ```

@@ -4,6 +4,8 @@ Todos los cambios relevantes de este repositorio se anotan aquí. El formato sig
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-01
+
 ### Added
 
 - `eudistack-observability-starter` (EUD-379): un canal gRPC único hacia `OTEL_COLLECTOR_GRPC_URL` (por defecto `http://127.0.0.1:4317`; TLS si la URL es `https`; puerto 4317 si no trae) para trazas, métricas (paso de 5 s) y registros, encendidas con `MANAGEMENT_OTLP_TRACING_EXPORT_ENABLED`, `MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED` y `MANAGEMENT_OTLP_LOGGING_EXPORT_ENABLED`, apagadas por defecto. El canal solo se abre con una señal encendida y se cierra con el contexto. Las métricas usan un `OtlpMetricsSender` gRPC que Spring Boot conecta a su `OtlpMeterRegistry`; trazas y registros, exportadores OTLP gRPC sobre el mismo canal con el emisor de grpc-java en vez del de OkHttp. `MANAGEMENT_OTLP_GRPC_TRACING_ENABLED` no enciende nada.
@@ -28,7 +30,11 @@ Todos los cambios relevantes de este repositorio se anotan aquí. El formato sig
 - `logstash-logback-encoder` 9.0 usa Jackson 3 (`tools.jackson`), que convive con el Jackson 2 de Spring Boot 3.5.
 - El span JDBC empieza al ejecutar la sentencia, y el `SET LOCAL` de la tenancy corre al prepararla: el span no incluye ese tiempo (EUD-379, pendiente del Tech Lead).
 
-### Added (EUD-378, versión `0.2.0`, aún sin publicar)
+## [0.2.0]
+
+EUD-378. Sin fecha: se fecha cuando EUD-378 publique la `0.2.0`.
+
+### Added
 
 - Repositorio multimódulo con Gradle Kotlin DSL, Java 25 y el BOM de Spring Boot 3.5.11: `eudistack-sdk-bom`, `eudistack-tenancy-core`, `eudistack-tenancy-web-starter` y `eudistack-tenancy-webflux-starter`, todos en la versión `0.2.0` (EUD-378). El POM publicado lleva las versiones resueltas y no importa el BOM de Spring Boot: el SDK no impone una línea de Boot al servicio.
 - `eudistack-sdk-bom` (`java-platform`) restringe los módulos públicos a la versión del repositorio. No incluye `auditoria-spring-boot-starter`, que sigue en su repositorio privado con su propia versión.
