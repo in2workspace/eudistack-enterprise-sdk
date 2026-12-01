@@ -25,7 +25,8 @@ class WebFluxTenancyAutoConfigurationTest {
                 .withBean("connectionFactory", ConnectionFactory.class, () -> mock(ConnectionFactory.class))
                 .withPropertyValues("eudistack.tenancy.schema-suffix=_issuer")
                 .run(context -> {
-                    assertThat(context.getBean(ConnectionFactory.class))
+                    // Design AD-7: the bean is the observation proxy, with the tenancy below it.
+                    assertThat(((io.r2dbc.spi.Wrapped<?>) context.getBean(ConnectionFactory.class)).unwrap())
                             .isInstanceOf(TenantAwareConnectionFactory.class);
                     assertThat(context).hasSingleBean(ReactiveActiveTenantRegistry.class);
                     assertThat(context).hasSingleBean(ReactorTenantPropagation.class);
@@ -60,7 +61,8 @@ class WebFluxTenancyAutoConfigurationTest {
                 .withBean("connectionFactory", ConnectionFactory.class, () -> mock(ConnectionFactory.class))
                 .withPropertyValues("eudistack.tenancy.schema-suffix=_issuer")
                 .run(context -> {
-                    assertThat(context.getBean(ConnectionFactory.class))
+                    // Design AD-7: the bean is the observation proxy, with the tenancy below it.
+                    assertThat(((io.r2dbc.spi.Wrapped<?>) context.getBean(ConnectionFactory.class)).unwrap())
                             .isInstanceOf(TenantAwareConnectionFactory.class);
                     assertThat(context).doesNotHaveBean(TenantDomainWebFilter.class);
                 });
@@ -83,6 +85,23 @@ class WebFluxTenancyAutoConfigurationTest {
                 .run(context -> {
                     assertThat(context).doesNotHaveBean(ReactiveActiveTenantRegistry.class);
                     assertThat(context).doesNotHaveBean(TenantDomainWebFilter.class);
+                });
+    }
+
+    // EC-03, EC-04
+    @Test
+    void autoConfiguration_connectionFactory_isObservedOutsideTheTenancyOnce() {
+        // Act & Assert
+        new ApplicationContextRunner()
+                .withConfiguration(CONFIGURATIONS)
+                .withBean("connectionFactory", ConnectionFactory.class, () -> mock(ConnectionFactory.class))
+                .withPropertyValues("eudistack.tenancy.schema-suffix=_issuer")
+                .run(context -> {
+                    ConnectionFactory bean = context.getBean(ConnectionFactory.class);
+                    assertThat(bean).isNotInstanceOf(TenantAwareConnectionFactory.class)
+                            .isInstanceOf(io.r2dbc.spi.Wrapped.class);
+                    assertThat(((io.r2dbc.spi.Wrapped<?>) bean).unwrap())
+                            .isInstanceOf(TenantAwareConnectionFactory.class);
                 });
     }
 }

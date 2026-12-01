@@ -28,6 +28,7 @@ class WebStarterArchitectureTest {
         // Act & Assert
         noClasses().should().dependOnClassesThat()
                 .resideInAnyPackage("reactor..", "io.r2dbc..", "org.springframework.r2dbc..")
+                .because("AC-16: the Servlet starter brings neither R2DBC nor r2dbc-proxy")
                 .check(SDK);
     }
 

@@ -13,6 +13,8 @@ opentelemetry-proto = "1.5.0-alpha"
 opentelemetry-logback-appender = "2.15.0-alpha"
 logstash-logback-encoder = "9.0"
 datasource-micrometer = "1.5.0"
+# The version Spring Boot 3.5.11 manages; the BOM states it for the services that do not import Boot's BOM.
+r2dbc-proxy = "1.1.6.RELEASE"
 
 [libraries]
 spring-boot-dependencies = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
@@ -23,4 +25,5 @@ opentelemetry-logback-appender = { module = "io.opentelemetry.instrumentation:op
 logstash-logback-encoder = { module = "net.logstash.logback:logstash-logback-encoder", version.ref = "logstash-logback-encoder" }
 datasource-micrometer-spring-boot = { module = "net.ttddyy.observation:datasource-micrometer-spring-boot", version.ref = "datasource-micrometer" }
 datasource-micrometer-opentelemetry = { module = "net.ttddyy.observation:datasource-micrometer-opentelemetry", version.ref = "datasource-micrometer" }
+r2dbc-proxy = { module = "io.r2dbc:r2dbc-proxy", version.ref = "r2dbc-proxy" }
 archunit-junit5 = { module = "com.tngtech.archunit:archunit-junit5", version.ref = "archunit" }

@@ -137,7 +137,8 @@ class WebTenancyAutoConfigurationTest {
         // Act & Assert
         new ApplicationContextRunner()
                 .withConfiguration(CONFIGURATIONS)
-                .run(context -> assertThat(context.getBean("tenantAwareDataSourcePostProcessor"))
-                        .isInstanceOf(org.springframework.core.Ordered.class));
+                .run(context -> assertThat(context.getBeanFactory()
+                        .isTypeMatch("tenantAwareDataSourcePostProcessor", org.springframework.core.Ordered.class))
+                        .isTrue());
     }
 }

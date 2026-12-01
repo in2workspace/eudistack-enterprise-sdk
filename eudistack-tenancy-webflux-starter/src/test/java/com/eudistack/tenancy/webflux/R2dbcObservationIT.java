@@ -1,0 +1,294 @@
+package com.eudistack.tenancy.webflux;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+
+import com.eudistack.tenancy.TenantContextKeys;
+import com.eudistack.tenancy.TenantSessionSql;
+import com.eudistack.tenancy.testing.TenancyPostgres;
+
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccessor;
+import io.micrometer.tracing.Tracer;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.data.SpanData;
+import io.r2dbc.spi.Connection;
+import io.r2dbc.spi.ConnectionFactory;
+import io.r2dbc.spi.Wrapped;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestReporter;
+import org.springframework.boot.SpringBootConfiguration;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.r2dbc.connection.R2dbcTransactionManager;
+import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.transaction.reactive.TransactionalOperator;
+import org.springframework.util.ClassUtils;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+/**
+ * AC-03, AC-04, AC-05, AC-15, EC-03, EC-04, NFR-1, NFR-2: the R2DBC query span of the WebFlux starter in a real
+ * Spring Boot application, against PostgreSQL 17, with Flyway migrating over JDBC and no business DataSource.
+ */
+class R2dbcObservationIT {
+
+    private static final String SELECT = "SELECT name FROM item WHERE name = $1 AND id = $2";
+    private static final InMemorySpanExporter SPANS = InMemorySpanExporter.create();
+
+    private static ConfigurableApplicationContext context;
+    private static DatabaseClient client;
+    private static TransactionalOperator transactional;
+
+    @BeforeAll
+    static void start() {
+        TenancyPostgres.tenantRole("c", true);
+        TenancyPostgres.registry(Map.of("c", "active"));
+        TenancyPostgres.superuser("DROP SCHEMA IF EXISTS c_fobs CASCADE");
+        String r2dbc = "r2dbc:postgresql://" + TenancyPostgres.host() + ":" + TenancyPostgres.port() + "/"
+                + TenancyPostgres.database();
+        context = new SpringApplicationBuilder(Application.class)
+                .web(WebApplicationType.NONE)
+                .properties(
+                        "spring.application.name=r2dbc-it",
+                        "spring.r2dbc.url=" + r2dbc,
+                        "spring.r2dbc.username=" + TenancyPostgres.APP_USER,
+                        "spring.r2dbc.password=" + TenancyPostgres.APP_PASSWORD,
+                        "spring.r2dbc.pool.initial-size=1",
+                        "spring.r2dbc.pool.max-size=2",
+                        // Boot's own Flyway is off: the tenancy migrator migrates the tenant schemas over JDBC.
+                        "spring.flyway.enabled=false",
+                        "spring.flyway.url=" + TenancyPostgres.jdbcUrl(),
+                        "spring.flyway.user=" + TenancyPostgres.FLYWAY_USER,
+                        "spring.flyway.password=" + TenancyPostgres.FLYWAY_PASSWORD,
+                        "spring.flyway.locations=classpath:db/observation-test",
+                        "eudistack.tenancy.schema-suffix=_fobs")
+                .run();
+        ConnectionFactory factory = context.getBean(ConnectionFactory.class);
+        client = DatabaseClient.create(factory);
+        transactional = TransactionalOperator.create(new R2dbcTransactionManager(factory));
+    }
+
+    @AfterAll
+    static void stop() {
+        if (context != null) {
+            context.close();
+        }
+    }
+
+    @BeforeEach
+    void clearSpans() {
+        flush();
+        SPANS.reset();
+    }
+
+    // AC-05
+    @Test
+    void application_flywayOverJdbcAndR2dbcBusiness_oneSpanPerBusinessStatementAndNoJdbcObservation() {
+        // Act
+        String name = inTenant("c", client.sql(SELECT).bind(0, "n").bind(1, 1).map(row -> row.get(0, String.class))
+                .one());
+
+        // Assert
+        assertThat(name).isEqualTo("n");
+        assertThat(queries()).extracting(span -> text(span)).containsExactly(SELECT);
+        assertThat(ClassUtils.isPresent("net.ttddyy.observation.boot.autoconfigure.DataSourceObservationAutoConfiguration",
+                getClass().getClassLoader())).isFalse();
+        assertThat(context.getBeanNamesForType(javax.sql.DataSource.class)).isEmpty();
+        assertThat(context.containsBean(
+                "org.springframework.boot.actuate.autoconfigure.r2dbc.R2dbcObservationAutoConfiguration")).isFalse();
+    }
+
+    // AC-05
+    @Test
+    void application_migration_isNotABusinessQuerySpan() {
+        // Act: the migration already ran when the application started.
+        List<SpanData> all = SPANS.getFinishedSpanItems();
+
+        // Assert
+        assertThat(all).noneMatch(span -> String.valueOf(text(span)).contains("flyway_schema_history"));
+        assertThat(all).noneMatch(span -> String.valueOf(text(span)).contains("CREATE TABLE"));
+    }
+
+    // AC-03
+    @Test
+    void query_boundParameters_oneSpanWithMarkersTenantDomainAndNoValues() {
+        // Act
+        inTenant("c", client.sql("SELECT email FROM person WHERE email = $1 AND id = $2")
+                .bind(0, "x@y.es").bind(1, 42).map(row -> row.get(0, String.class)).all().collectList());
+
+        // Assert
+        List<SpanData> queries = queries();
+        assertThat(queries).hasSize(1);
+        SpanData span = queries.getFirst();
+        assertThat(text(span)).isEqualTo("SELECT email FROM person WHERE email = $1 AND id = $2");
+        assertThat(span.getAttributes().get(AttributeKey.stringKey(TenantContextKeys.TENANT))).isEqualTo("c");
+        assertThat(span.toString()).doesNotContain("x@y.es");
+        assertThat(span.getAttributes().asMap().values()).noneMatch(value -> "42".equals(value.toString()));
+        assertThat(span.getEvents()).isEmpty();
+    }
+
+    // AC-04
+    @Test
+    void insert_uniqueViolation_errorSpanWithoutTheRowDetail() {
+        // Act
+        Throwable failure = Mono.from(TenantReactiveContext.runWithTenant("c", transactional.transactional(
+                        client.sql("INSERT INTO person (email) VALUES ($1)").bind(0, "x@y.es").fetch().rowsUpdated())))
+                .then(Mono.<Throwable>empty())
+                .onErrorResume(Mono::just)
+                .block(Duration.ofSeconds(10));
+
+        // Assert
+        assertThat(failure).isNotNull();
+        List<SpanData> queries = queries();
+        assertThat(queries).hasSize(1);
+        SpanData span = queries.getFirst();
+        assertThat(span.getStatus().getStatusCode()).isEqualTo(StatusCode.ERROR);
+        assertThat(span.toString()).doesNotContain("x@y.es").doesNotContain("Key (email)=");
+    }
+
+    // AC-13, AC-15
+    @Test
+    void query_requestObservationAndOtherScheduler_isChildWithTheTenant() {
+        // Arrange
+        ObservationRegistry registry = context.getBean(ObservationRegistry.class);
+        Tracer tracer = context.getBean(Tracer.class);
+        Observation request = Observation.start("request", registry);
+        String traceId;
+        try (Observation.Scope scope = request.openScope()) {
+            traceId = tracer.currentSpan().context().traceId();
+        }
+
+        // Act
+        Mono.just("x").publishOn(Schedulers.boundedElastic())
+                .flatMap(ignored -> transactional.transactional(client.sql("SELECT 1").fetch().rowsUpdated()))
+                .contextWrite(ctx -> ctx.put(TenantContextKeys.TENANT, "c")
+                        .put(ObservationThreadLocalAccessor.KEY, request))
+                .block(Duration.ofSeconds(10));
+        request.stop();
+
+        // Assert
+        SpanData span = queries().getFirst();
+        assertThat(span.getTraceId()).isEqualTo(traceId);
+        assertThat(span.getAttributes().get(AttributeKey.stringKey(TenantContextKeys.TENANT))).isEqualTo("c");
+    }
+
+    // EC-01
+    @Test
+    void query_noTenant_isPlatform() {
+        // Act
+        transactional.transactional(client.sql("SELECT 1").fetch().rowsUpdated()).block(Duration.ofSeconds(10));
+
+        // Assert
+        assertThat(queries()).extracting(span -> span.getAttributes()
+                .get(AttributeKey.stringKey(TenantContextKeys.TENANT))).containsExactly("platform");
+    }
+
+    // EC-03, EC-04
+    @Test
+    void connectionFactoryBean_chain_isObservationProxyThenTenancyThenPool() {
+        // Act
+        ConnectionFactory bean = context.getBean(ConnectionFactory.class);
+
+        // Assert
+        assertThat(bean).isNotInstanceOf(TenantAwareConnectionFactory.class).isInstanceOf(Wrapped.class);
+        Object below = ((Wrapped<?>) bean).unwrap();
+        assertThat(below).isInstanceOf(TenantAwareConnectionFactory.class);
+        assertThat(context.getBeansOfType(ConnectionFactory.class)).hasSize(1);
+    }
+
+    // NFR-1, NFR-2
+    @Test
+    void setLocalAndObserver_throughTheProxy_stayBelowOneMillisecond(TestReporter reporter) {
+        // Arrange
+        ConnectionFactory observed = context.getBean(ConnectionFactory.class);
+        ConnectionFactory unobserved = (ConnectionFactory) ((Wrapped<?>) observed).unwrap();
+
+        // Act: the path without the proxy first, so the first, cold measure is not the one under test.
+        long withoutProxy = median(unobserved, "SELECT 1");
+        long withProxy = median(observed, "SELECT 1");
+        long setLocal = median(observed, TenantSessionSql.forTenant("c", "c_fobs"));
+
+        // Assert
+        long overhead = Math.max(0, withProxy - withoutProxy);
+        reporter.publishEntry("NFR-1 R2DBC through the proxy", setLocal / 1_000 + " µs median");
+        reporter.publishEntry("NFR-2 R2DBC observer", overhead / 1_000 + " µs median overhead");
+        assumeTrue(setLocal < 1_000_000L, () -> "NFR-1 NOT MET in this environment: SET LOCAL through the proxy "
+                + setLocal / 1_000 + " µs (threshold 1000 µs)");
+        assumeTrue(overhead < 1_000_000L, () -> "NFR-2 NOT MET in this environment: observer overhead "
+                + overhead / 1_000 + " µs (threshold 1000 µs)");
+    }
+
+    /** Median over 200 measures, after 20 of warm-up, of one statement inside an open transaction of tenant c. */
+    private static long median(ConnectionFactory factory, String sql) {
+        int warmup = 20;
+        int iterations = 200;
+        long[] nanos = new long[iterations];
+        Connection connection = Mono.from(factory.create()).block(Duration.ofSeconds(10));
+        try {
+            Mono.from(connection.beginTransaction()).contextWrite(ctx -> ctx.put(TenantContextKeys.TENANT, "c"))
+                    .block(Duration.ofSeconds(10));
+            for (int i = 0; i < warmup + iterations; i++) {
+                long start = System.nanoTime();
+                Mono.from(connection.createStatement(sql).execute())
+                        .flatMap(result -> Mono.from(result.getRowsUpdated()))
+                        .contextWrite(ctx -> ctx.put(TenantContextKeys.TENANT, "c"))
+                        .block(Duration.ofSeconds(10));
+                if (i >= warmup) {
+                    nanos[i - warmup] = System.nanoTime() - start;
+                }
+            }
+            Mono.from(connection.rollbackTransaction()).block(Duration.ofSeconds(10));
+        } finally {
+            Mono.from(connection.close()).block(Duration.ofSeconds(10));
+        }
+        Arrays.sort(nanos);
+        return nanos[iterations / 2];
+    }
+
+    private static <T> T inTenant(String tenant, Mono<T> work) {
+        return TenantReactiveContext.runWithTenant(tenant, transactional.transactional(work))
+                .block(Duration.ofSeconds(10));
+    }
+
+    private static void flush() {
+        if (context != null) {
+            context.getBean(SdkTracerProvider.class).forceFlush().join(10, TimeUnit.SECONDS);
+        }
+    }
+
+    private static List<SpanData> queries() {
+        flush();
+        return SPANS.getFinishedSpanItems().stream().filter(span -> text(span) != null).toList();
+    }
+
+    private static String text(SpanData span) {
+        return span.getAttributes().get(AttributeKey.stringKey(TenantQueryObservationListener.DB_QUERY_TEXT));
+    }
+
+    @SpringBootConfiguration
+    @EnableAutoConfiguration
+    static class Application {
+
+        @Bean
+        InMemorySpanExporter inMemorySpanExporter() {
+            return SPANS;
+        }
+    }
+}

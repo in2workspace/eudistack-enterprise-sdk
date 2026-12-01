@@ -21,6 +21,7 @@ dependencies {
         api(libs.opentelemetry.proto)
         api(libs.datasource.micrometer.spring.boot)
         api(libs.datasource.micrometer.opentelemetry)
+        api(libs.r2dbc.proxy)
     }
 }
 

@@ -240,10 +240,10 @@ class JdbcObservationIT {
             DataSource observed = context.getBean(DataSource.class);
             DataSource unobserved = (DataSource) ((ProxyJdbcObject) observed).getTarget();
 
-            // Act
-            long setLocal = median(observed, true);
-            long withProxy = median(observed, false);
+            // Act: the path without the proxy first, so the first, cold measure is not the one under test.
             long withoutProxy = median(unobserved, false);
+            long withProxy = median(observed, false);
+            long setLocal = median(observed, true);
 
             // Assert
             long overhead = Math.max(0, withProxy - withoutProxy);

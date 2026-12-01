@@ -39,4 +39,12 @@ class WebFluxStarterArchitectureTest {
                 .allowEmptyShould(true)
                 .check(SDK);
     }
+
+    // AC-16
+    @Test
+    void sdkClasses_webFluxStarter_doNotDependOnTheJdbcProxy() {
+        // Act & Assert
+        noClasses().should().dependOnClassesThat().resideInAnyPackage("net.ttddyy..")
+                .check(SDK);
+    }
 }

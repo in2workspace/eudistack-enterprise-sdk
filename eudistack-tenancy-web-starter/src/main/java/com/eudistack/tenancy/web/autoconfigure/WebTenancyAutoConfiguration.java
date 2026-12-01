@@ -41,8 +41,9 @@ public class WebTenancyAutoConfiguration {
     /** Order of the filter (design 1.3, §5.2): before Spring Security, so the token and the log see the tenant. */
     public static final int FILTER_ORDER = Ordered.HIGHEST_PRECEDENCE + 10;
 
+    // Declared with its own type: Spring sorts post-processors by the declared type of the @Bean method.
     @Bean
-    static BeanPostProcessor tenantAwareDataSourcePostProcessor(ObjectProvider<EudistackTenancyProperties> tenancy) {
+    static TenantAwareDataSourcePostProcessor tenantAwareDataSourcePostProcessor(ObjectProvider<EudistackTenancyProperties> tenancy) {
         return new TenantAwareDataSourcePostProcessor(tenancy);
     }
 
