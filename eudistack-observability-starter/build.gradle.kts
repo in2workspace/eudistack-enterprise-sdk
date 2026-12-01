@@ -24,6 +24,9 @@ dependencies {
     implementation("io.grpc:grpc-protobuf")
     implementation(libs.opentelemetry.proto)
     implementation("org.slf4j:slf4j-api")
+    // Logback base (design AD-5): JSON outside the local profile, and the OTLP appender of the logs.
+    api(libs.logstash.logback.encoder)
+    api(libs.opentelemetry.logback.appender)
     annotationProcessor("org.springframework.boot:spring-boot-autoconfigure-processor")
     annotationProcessor("org.springframework.boot:spring-boot-configuration-processor")
 

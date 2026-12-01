@@ -137,6 +137,25 @@ class OtlpGrpcExportConfigurationTest {
     }
 
     @Test
+    void context_invalidExtraPattern_failsNamingThePropertyAndIndex() {
+        // Act & Assert
+        runner.withPropertyValues("eudistack.observability.mask.extra-patterns[0]=([unclosed")
+                .run(context -> assertThat(context).getFailure().hasStackTraceContaining(
+                        "eudistack.observability.mask.extra-patterns[0] is not a valid regular expression"));
+    }
+
+    @Test
+    void context_extraPattern_reachesTheMask() {
+        // Act & Assert
+        try {
+            runner.withPropertyValues("eudistack.observability.mask.extra-patterns[0]=EXP-[0-9]{6}")
+                    .run(context -> assertThat(PersonalDataMask.apply("EXP-123456 x@y.es")).isEqualTo("*** ***"));
+        } finally {
+            PersonalDataMask.extraPatterns(java.util.List.of());
+        }
+    }
+
+    @Test
     void context_closed_shutsTheChannelDown() {
         // Arrange
         OtlpGrpcChannel[] channel = new OtlpGrpcChannel[1];

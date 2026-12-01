@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Logback base of the platform (design-sdk-observabilidad.md, AD-5). The logback-spring.xml of a service only
+    includes it and defines no appender:
+
+        <configuration>
+            <include resource="eudistack-logback-base.xml"/>
+        </configuration>
+
+    The "local" profile writes text; every other profile writes one JSON object per line with service.name,
+    tenantDomain, tenant, trace_id and span_id. Both pass through the same mask, and so does the OTLP appender, which
+    the starter connects to the OpenTelemetry SDK when MANAGEMENT_OTLP_LOGGING_EXPORT_ENABLED is true.
+-->
+<included>
+    <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+
+    <springProperty scope="context" name="EUDISTACK_SERVICE_NAME" source="spring.application.name"
+                    defaultValue="unknown"/>
+
+    <property name="EUDISTACK_TEXT_PATTERN"
+              value="%d{yyyy-MM-dd HH:mm:ss.SSS} ${LOG_LEVEL_PATTERN:-%5p} [${EUDISTACK_SERVICE_NAME},%X{traceId:-},%X{spanId:-},%X{tenantDomain:-platform}] ${PID:- } --- [%15.15t] %-40.40logger{39} : %m%n${LOG_EXCEPTION_CONVERSION_WORD:-%wEx}"/>
+
+    <!-- INFO and above only, whatever the level of the console: what leaves the process is masked and bounded. -->
+    <appender name="EUDISTACK_OTLP" class="com.eudistack.observability.logging.MaskingOpenTelemetryAppender">
+        <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
+            <level>INFO</level>
+        </filter>
+        <captureMdcAttributes>*</captureMdcAttributes>
+        <captureKeyValuePairAttributes>true</captureKeyValuePairAttributes>
+        <captureLoggerContext>true</captureLoggerContext>
+    </appender>
+
+    <springProfile name="local">
+        <appender name="EUDISTACK_CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+            <encoder class="ch.qos.logback.core.encoder.LayoutWrappingEncoder">
+                <layout class="com.eudistack.observability.logging.MaskingPatternLayout">
+                    <pattern>${EUDISTACK_TEXT_PATTERN}</pattern>
+                </layout>
+                <charset>UTF-8</charset>
+            </encoder>
+        </appender>
+    </springProfile>
+
+    <springProfile name="!local">
+        <appender name="EUDISTACK_CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+            <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+                <!-- logstash-logback-encoder 9: the generator decorator goes in <decorator>. -->
+                <decorator class="com.eudistack.observability.logging.MaskingJsonGeneratorDecorator"/>
+                <includeContext>false</includeContext>
+                <customFields>{"service.name":"${EUDISTACK_SERVICE_NAME}"}</customFields>
+                <!-- Written by PlatformFieldsJsonProvider, with platform when there is no tenant. -->
+                <excludeMdcKeyName>tenantDomain</excludeMdcKeyName>
+                <excludeMdcKeyName>traceId</excludeMdcKeyName>
+                <excludeMdcKeyName>spanId</excludeMdcKeyName>
+                <provider class="com.eudistack.observability.logging.PlatformFieldsJsonProvider"/>
+            </encoder>
+        </appender>
+    </springProfile>
+
+    <root level="INFO">
+        <appender-ref ref="EUDISTACK_CONSOLE"/>
+        <appender-ref ref="EUDISTACK_OTLP"/>
+    </root>
+</included>

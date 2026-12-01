@@ -22,7 +22,7 @@ public class OtlpGrpcExportConfiguration {
 
     static final String TRACING = "management.otlp.tracing.export.enabled";
     static final String METRICS = "management.otlp.metrics.export.enabled";
-    static final String LOGGING = "management.otlp.logging.export.enabled";
+    public static final String LOGGING = "management.otlp.logging.export.enabled";
 
     @Bean
     @Conditional(AnySignalEnabled.class)
