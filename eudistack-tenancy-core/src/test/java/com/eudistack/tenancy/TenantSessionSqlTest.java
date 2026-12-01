@@ -19,17 +19,18 @@ class TenantSessionSqlTest {
 
     // EC-01
     @Test
-    void setSearchPath_validSchema_quotesItAndKeepsPublic() {
+    void setSearchPath_validSchema_quotesItKeepsPublicAndPutsPgTempLast() {
         // Act & Assert
         assertThat(TenantSessionSql.setSearchPath("acme-1_issuer"))
-                .isEqualTo("SET LOCAL search_path TO \"acme-1_issuer\", public");
+                .isEqualTo("SET LOCAL search_path TO \"acme-1_issuer\", public, pg_temp");
     }
 
     @Test
     void forTenant_validIdentifiers_joinsBothStatements() {
         // Act & Assert
         assertThat(TenantSessionSql.forTenant("acme", "acme_issuer"))
-                .isEqualTo("SET LOCAL ROLE \"role_tenant_acme\"; SET LOCAL search_path TO \"acme_issuer\", public");
+                .isEqualTo("SET LOCAL ROLE \"role_tenant_acme\"; "
+                        + "SET LOCAL search_path TO \"acme_issuer\", public, pg_temp");
     }
 
     @Test
@@ -40,9 +41,10 @@ class TenantSessionSqlTest {
     }
 
     @Test
-    void setPublicSearchPath_always_hasNoTenantSchema() {
+    void withoutTenant_always_resetsTheRoleAndHasNoTenantSchema() {
         // Act & Assert
-        assertThat(TenantSessionSql.setPublicSearchPath()).isEqualTo("SET LOCAL search_path TO public");
+        assertThat(TenantSessionSql.withoutTenant())
+                .isEqualTo("SET LOCAL ROLE NONE; SET LOCAL search_path TO public, pg_temp");
     }
 
     // EC-01

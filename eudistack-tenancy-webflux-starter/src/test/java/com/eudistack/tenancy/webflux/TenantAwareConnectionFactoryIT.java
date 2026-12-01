@@ -130,7 +130,7 @@ class TenantAwareConnectionFactoryIT {
                 .assertNext(row -> {
                     assertThat(row.getT1().getT1()).isEqualTo("2");
                     assertThat(row.getT1().getT2()).isEqualTo(TenantSessionSql.POOL_USER);
-                    assertThat(row.getT2()).isEqualTo("public");
+                    assertThat(row.getT2()).isEqualTo("public, pg_temp");
                 })
                 .verifyComplete();
 
@@ -156,6 +156,45 @@ class TenantAwareConnectionFactoryIT {
                 .verifyComplete();
         StepVerifier.create(TenantReactiveContext.runWithTenant("b", transactional.transactional(
                         text("SELECT name FROM a_flux.item"))))
+                .expectErrorSatisfies(e -> assertThat(sqlState(e)).isEqualTo(INSUFFICIENT_PRIVILEGE))
+                .verify();
+    }
+
+    // F8: a temporary table lives for the session, so it stays on the pooled connection after the commit
+    @Test
+    void transaction_temporaryTableLeftOnTheConnection_doesNotShadowTheTenantSchema() {
+        // Arrange
+        String pid = backendPid();
+        StepVerifier.create(TenantReactiveContext.runWithTenant("a", transactional.transactional(
+                        client.sql("CREATE TEMPORARY TABLE item (name text)").then()
+                                .then(client.sql("INSERT INTO pg_temp.item (name) VALUES ('temporary')").then()))))
+                .verifyComplete();
+
+        // Act & Assert
+        StepVerifier.create(TenantReactiveContext.runWithTenant("b", transactional.transactional(
+                        text("SELECT pg_backend_pid()::text || ':' || (SELECT name FROM item)"))))
+                .expectNext(pid + ":b")
+                .verifyComplete();
+        StepVerifier.create(TenantReactiveContext.runWithTenant("a", transactional.transactional(
+                        text("SELECT (SELECT name FROM pg_temp.item) || ':' || (SELECT name FROM item)"))))
+                .expectNext("temporary:a")
+                .verifyComplete();
+    }
+
+    // A session SET ROLE, unlike SET LOCAL ROLE, outlives the commit
+    @Test
+    void transaction_withoutTenantAfterASessionSetRole_actsAsThePoolUser() {
+        // Arrange
+        StepVerifier.create(TenantReactiveContext.runWithTenant("a", transactional.transactional(
+                        client.sql("SET ROLE role_tenant_a").then())))
+                .verifyComplete();
+        StepVerifier.create(text("SELECT current_user::text")).expectNext("role_tenant_a").verifyComplete();
+
+        // Act & Assert
+        StepVerifier.create(transactional.transactional(text("SELECT current_user::text")))
+                .expectNext(TenantSessionSql.POOL_USER)
+                .verifyComplete();
+        StepVerifier.create(transactional.transactional(text("SELECT name FROM a_flux.item")))
                 .expectErrorSatisfies(e -> assertThat(sqlState(e)).isEqualTo(INSUFFICIENT_PRIVILEGE))
                 .verify();
     }

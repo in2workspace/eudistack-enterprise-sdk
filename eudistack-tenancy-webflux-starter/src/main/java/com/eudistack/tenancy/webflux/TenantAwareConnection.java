@@ -24,8 +24,9 @@ import reactor.core.publisher.Mono;
  * A pooled R2DBC connection whose transactions act as the tenant of the subscriber's Reactor Context.
  *
  * <p>{@code beginTransaction} runs {@code BEGIN} and then, in one round trip, {@code SET LOCAL ROLE} and
- * {@code SET LOCAL search_path}; without tenant only {@code SET LOCAL search_path TO public}. The tenant is read
- * when the transaction begins, not when the connection is taken from the pool. If the {@code SET LOCAL} fails, the
+ * {@code SET LOCAL search_path}; without tenant, {@code SET LOCAL ROLE NONE} and
+ * {@code SET LOCAL search_path TO public, pg_temp}. The tenant is read when the transaction begins, not when the
+ * connection is taken from the pool. If the {@code SET LOCAL} fails, the
  * transaction is rolled back, the physical connection is closed so the pool discards it, the pooled connection is
  * released and the error propagates.
  *
@@ -66,7 +67,7 @@ final class TenantAwareConnection implements Connection, Wrapped<Connection> {
         return Mono.deferContextual(context -> {
             String tenant = TenantReactiveContext.currentOrEmpty(context);
             String sql = tenant.isEmpty()
-                    ? TenantSessionSql.setPublicSearchPath()
+                    ? TenantSessionSql.withoutTenant()
                     : TenantSessionSql.forTenant(tenant, tenancy.schemaFor(tenant));
             return Flux.from(delegate.createStatement(sql).execute())
                     .flatMap(Result::getRowsUpdated)
