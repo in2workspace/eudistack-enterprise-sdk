@@ -6,9 +6,13 @@ import static org.mockito.Mockito.mock;
 import javax.sql.DataSource;
 
 import com.eudistack.tenancy.autoconfigure.TenancyCoreAutoConfiguration;
+import com.eudistack.tenancy.testing.TenancyProperties;
 import com.eudistack.tenancy.web.autoconfigure.WebTenancyAutoConfiguration;
 
+import net.ttddyy.dsproxy.support.ProxyDataSourceBuilder;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
@@ -118,11 +122,14 @@ class WebTenancyAutoConfigurationTest {
     }
 
     // EC-03
-    @Test
-    void autoConfiguration_dataSourceAlreadyWrappingTenancy_isNotWrappedAgain() throws Exception {
-        // Arrange: a proxy the service built itself around a TenantAwareDataSource.
-        DataSource proxy = mock(DataSource.class);
-        org.mockito.Mockito.when(proxy.isWrapperFor(TenantAwareDataSource.class)).thenReturn(true);
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void autoConfiguration_observationProxyOverTenancy_isNotWrappedAgain(boolean jdkProxy) {
+        // Arrange: the observation proxy the service built itself around the SDK's TenantAwareDataSource.
+        TenantAwareDataSource tenancy = new TenantAwareDataSource(mock(DataSource.class),
+                TenancyProperties.multiTenant("_verifier"));
+        ProxyDataSourceBuilder builder = ProxyDataSourceBuilder.create(tenancy);
+        DataSource proxy = jdkProxy ? builder.buildProxy() : builder.build();
 
         // Act & Assert
         new ApplicationContextRunner()
@@ -130,6 +137,23 @@ class WebTenancyAutoConfigurationTest {
                 .withBean("dataSource", DataSource.class, () -> proxy)
                 .withPropertyValues("eudistack.tenancy.schema-suffix=_verifier")
                 .run(context -> assertThat(context.getBean(DataSource.class)).isSameAs(proxy));
+    }
+
+    // EC-03: only the SDK's wrappers count; a routing DataSource whose default target is tenant-aware is wrapped,
+    // or its other targets would run without SET LOCAL (review EUD-379 W4).
+    @Test
+    void autoConfiguration_routingDataSourceWithATenantAwareDefault_isWrapped() throws Exception {
+        // Arrange
+        DataSource routing = mock(DataSource.class);
+        org.mockito.Mockito.when(routing.isWrapperFor(TenantAwareDataSource.class)).thenReturn(true);
+
+        // Act & Assert
+        new ApplicationContextRunner()
+                .withConfiguration(CONFIGURATIONS)
+                .withBean("dataSource", DataSource.class, () -> routing)
+                .withPropertyValues("eudistack.tenancy.schema-suffix=_verifier")
+                .run(context -> assertThat(context.getBean(DataSource.class)).isNotSameAs(routing)
+                        .isInstanceOfAny(TenantAwareDataSource.class, net.ttddyy.dsproxy.proxy.ProxyJdbcObject.class));
     }
 
     @Test

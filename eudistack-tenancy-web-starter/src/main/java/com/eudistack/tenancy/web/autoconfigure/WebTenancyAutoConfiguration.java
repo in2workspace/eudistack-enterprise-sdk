@@ -1,6 +1,5 @@
 package com.eudistack.tenancy.web.autoconfigure;
 
-import java.sql.SQLException;
 
 import javax.sql.DataSource;
 
@@ -13,6 +12,8 @@ import com.eudistack.tenancy.web.JdbcObservationConfiguration;
 import com.eudistack.tenancy.web.TenantAwareDataSource;
 import com.eudistack.tenancy.web.TenantDomainFilter;
 
+import net.ttddyy.dsproxy.proxy.ProxyJdbcObject;
+import net.ttddyy.dsproxy.support.ProxyDataSource;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -108,15 +109,16 @@ public class WebTenancyAutoConfiguration {
             return bean;
         }
 
+        /*
+         * Only the tenancy itself, or the observation proxy straight over it, is left as it is. isWrapperFor is not
+         * asked: on an AbstractRoutingDataSource it only looks at the default target, and the other targets would
+         * run without SET LOCAL (review EUD-379 W4).
+         */
         private static boolean wrapsTenancy(DataSource dataSource) {
-            if (dataSource instanceof TenantAwareDataSource) {
-                return true;
-            }
-            try {
-                return dataSource.isWrapperFor(TenantAwareDataSource.class);
-            } catch (SQLException | RuntimeException e) {
-                return false;
-            }
+            return dataSource instanceof TenantAwareDataSource
+                    || dataSource instanceof ProxyJdbcObject proxy && proxy.getTarget() instanceof TenantAwareDataSource
+                    || dataSource instanceof ProxyDataSource proxy
+                            && proxy.getDataSource() instanceof TenantAwareDataSource;
         }
     }
 }
