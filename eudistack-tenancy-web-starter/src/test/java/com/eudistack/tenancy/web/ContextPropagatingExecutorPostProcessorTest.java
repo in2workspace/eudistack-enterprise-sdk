@@ -28,6 +28,8 @@ import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.task.AsyncTaskExecutor;
+import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 /** AC-14, AC-15, EC-03, EC-06: an Executor bean carries the context of the sender to its tasks, and only that. */
@@ -70,6 +72,49 @@ class ContextPropagatingExecutorPostProcessorTest {
             assertThat(seen.mdc).isEqualTo("a");
             assertThat(seen.observation).isSameAs(request);
         });
+    }
+
+    @Test
+    void wrap_simpleAsyncTaskExecutor_keepsItsFinalMethodsWorking() throws Exception {
+        // Arrange: the executor of virtual threads has public final methods (review EUD-379 W3).
+        SimpleAsyncTaskExecutor virtual = new SimpleAsyncTaskExecutor("v-");
+        virtual.setVirtualThreads(true);
+        virtual.setConcurrencyLimit(4);
+
+        // Act
+        Executor wrapped = ContextPropagatingExecutor.wrap(virtual);
+        CompletableFuture<String> tenant = new CompletableFuture<>();
+        TenantContext.runWithTenant("a", () -> wrapped.execute(
+                () -> tenant.complete(TenantContext.current().orElse("none") + "/" + MDC.get("tenantDomain"))));
+
+        // Assert
+        assertThat(wrapped).isInstanceOf(ContextPropagatingExecutor.class)
+                .isInstanceOf(AsyncTaskExecutor.class);
+        assertThat(((AsyncTaskExecutor) wrapped).submit(() -> "ok").get(5,
+                TimeUnit.SECONDS)).isEqualTo("ok");
+        assertThat(((Advised) wrapped).isProxyTargetClass()).isFalse();
+        assertThat(tenant.get(5, TimeUnit.SECONDS)).isEqualTo("a/a");
+    }
+
+    @Test
+    void execute_taskWithoutTenantOnAWorkerWithAStaleMdc_runsWithoutTenantAndRestoresIt() throws Exception {
+        // Arrange: something left tenantDomain in the MDC of the only worker (review EUD-379 W5).
+        ExecutorService single = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            single.submit(() -> MDC.put(TenantContextKeys.TENANT, "stale")).get(5, TimeUnit.SECONDS);
+            Executor wrapped = ContextPropagatingExecutor.wrap((Executor) single);
+            CompletableFuture<String> seen = new CompletableFuture<>();
+
+            // Act
+            wrapped.execute(() -> seen.complete(String.valueOf(MDC.get(TenantContextKeys.TENANT))));
+
+            // Assert
+            assertThat(seen.get(5, TimeUnit.SECONDS)).isEqualTo("null");
+            assertThat(single.submit(() -> MDC.get(TenantContextKeys.TENANT)).get(5, TimeUnit.SECONDS))
+                    .isEqualTo("stale");
+        } finally {
+            single.shutdownNow();
+        }
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.eudistack.tenancy.web;
 
 import java.lang.reflect.Modifier;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Optional;
 import java.util.concurrent.Callable;
@@ -14,22 +15,25 @@ import org.aopalliance.intercept.MethodInterceptor;
 import org.aopalliance.intercept.MethodInvocation;
 import org.slf4j.MDC;
 import org.springframework.aop.framework.ProxyFactory;
-import org.springframework.core.task.support.ContextPropagatingTaskDecorator;
 
 /**
  * An {@link Executor} whose tasks run with the context of the thread that sent them (design AD-6): the Micrometer
- * snapshot ({@code traceId}, {@code spanId} and the other registered thread locals, through
- * {@link ContextPropagatingTaskDecorator}) and the tenant of {@link TenantContext}, bound again on the worker with its
+ * snapshot ({@code traceId}, {@code spanId} and the other registered thread locals) and the tenant of {@link TenantContext}, bound again on the worker with its
  * {@code ScopedValue} and written to the MDC under {@code tenantDomain}. Everything is captured when the task is sent
  * and undone when it ends: the next task of the same (virtual) thread does not inherit it. There is no tenant
  * {@code ThreadLocal}.
  *
  * <p>The wrapper is a proxy of the executor: a subclass when the class allows it, so a bean of type
- * {@code ThreadPoolTaskExecutor} is still injected as such, or else a proxy of its interfaces. It works on an executor
+ * {@code ThreadPoolTaskExecutor} is still injected as such, or else a proxy of its interfaces. A class with public
+ * {@code final} methods, such as {@code SimpleAsyncTaskExecutor} (the executor of virtual threads), gets the proxy of
+ * its interfaces: a subclass would run those methods on the empty proxy instance. It works on an executor
  * that is already initialized, unlike {@code setTaskDecorator}. Every {@link Runnable} or {@link Callable} argument
  * of a method of the executor, or of a collection argument, is wrapped.
  */
 public interface ContextPropagatingExecutor {
+
+    /** Thread locals missing from the snapshot of the sender are cleared on the worker, not left from a past task. */
+    ContextSnapshotFactory SNAPSHOTS = ContextSnapshotFactory.builder().clearMissing(true).build();
 
     /** Wraps the executor; an executor already wrapped is returned as it is. */
     @SuppressWarnings("unchecked")
@@ -39,44 +43,59 @@ public interface ContextPropagatingExecutor {
         }
         ProxyFactory factory = new ProxyFactory(executor);
         Class<?> type = executor.getClass();
-        factory.setProxyTargetClass(Modifier.isPublic(type.getModifiers()) && !Modifier.isFinal(type.getModifiers()));
+        factory.setProxyTargetClass(Modifier.isPublic(type.getModifiers()) && !Modifier.isFinal(type.getModifiers())
+                && !hasPublicFinalMethods(type));
         factory.addInterface(ContextPropagatingExecutor.class);
         factory.addAdvice(new Interceptor());
         return (T) factory.getProxy(type.getClassLoader());
     }
 
-    /** Wraps a task with the context of the calling thread. */
+    /**
+     * Wraps a task with the context of the calling thread. A task sent without a tenant runs without
+     * {@code tenantDomain} in the MDC, whatever the worker thread had; thread locals missing from the snapshot are
+     * cleared on the worker too.
+     */
     static Runnable wrap(Runnable task) {
         Optional<String> tenant = TenantContext.current();
-        Runnable withTenant = tenant.<Runnable>map(slug -> () -> runWithTenant(slug, task)).orElse(task);
-        return new ContextPropagatingTaskDecorator().decorate(withTenant);
+        Runnable withTenant = () -> {
+            String previous = enterMdc(tenant);
+            try {
+                tenant.ifPresentOrElse(slug -> TenantContext.runWithTenant(slug, task), task);
+            } finally {
+                restore(previous);
+            }
+        };
+        return SNAPSHOTS.captureAll().wrap(withTenant);
     }
 
-    /** Wraps a task with the context of the calling thread. */
+    /** Wraps a task with the context of the calling thread, as {@link #wrap(Runnable)}. */
     static <V> Callable<V> wrap(Callable<V> task) {
         Optional<String> tenant = TenantContext.current();
-        Callable<V> withTenant = tenant.<Callable<V>>map(slug -> () -> callWithTenant(slug, task)).orElse(task);
-        return ContextSnapshotFactory.builder().build().captureAll().wrap(withTenant);
+        Callable<V> withTenant = () -> {
+            String previous = enterMdc(tenant);
+            try {
+                return tenant.isPresent()
+                        ? ScopedValue.where(TenantContext.CURRENT, TenantSlug.require(tenant.get())).call(task::call)
+                        : task.call();
+            } finally {
+                restore(previous);
+            }
+        };
+        return SNAPSHOTS.captureAll().wrap(withTenant);
     }
 
-    private static void runWithTenant(String slug, Runnable task) {
+    private static String enterMdc(Optional<String> tenant) {
         String previous = MDC.get(TenantContextKeys.TENANT);
-        MDC.put(TenantContextKeys.TENANT, slug);
-        try {
-            TenantContext.runWithTenant(slug, task);
-        } finally {
-            restore(previous);
-        }
+        tenant.ifPresentOrElse(slug -> MDC.put(TenantContextKeys.TENANT, slug),
+                () -> MDC.remove(TenantContextKeys.TENANT));
+        return previous;
     }
 
-    private static <V> V callWithTenant(String slug, Callable<V> task) throws Exception {
-        String previous = MDC.get(TenantContextKeys.TENANT);
-        MDC.put(TenantContextKeys.TENANT, slug);
-        try {
-            return ScopedValue.where(TenantContext.CURRENT, TenantSlug.require(slug)).call(task::call);
-        } finally {
-            restore(previous);
-        }
+    private static boolean hasPublicFinalMethods(Class<?> type) {
+        return Arrays.stream(type.getMethods())
+                .filter(method -> method.getDeclaringClass() != Object.class)
+                .anyMatch(method -> Modifier.isFinal(method.getModifiers())
+                        && !Modifier.isStatic(method.getModifiers()));
     }
 
     private static void restore(String previous) {
