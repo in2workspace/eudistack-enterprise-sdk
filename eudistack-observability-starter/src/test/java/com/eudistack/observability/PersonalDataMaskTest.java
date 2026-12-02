@@ -120,7 +120,12 @@ class PersonalDataMaskTest {
                 Arguments.of("key followed by spaces", "password" + " ".repeat(size) + "x"),
                 Arguments.of("endless JWT", "eyJ" + ".a".repeat(size / 2)),
                 Arguments.of("digits", "1".repeat(size)),
-                Arguments.of("scheme followed by spaces", "Bearer" + " ".repeat(size)));
+                Arguments.of("scheme followed by spaces", "Bearer" + " ".repeat(size)),
+                // Review round 2, B7: a JWT start at every eyJ of one run.
+                Arguments.of("JWT starts in one run", "eyJ-".repeat(16_384)),
+                Arguments.of("JWT starts in one run, under the cut", "eyJ-".repeat(16_000)),
+                Arguments.of("JWT starts after a hyphen", "-eyJa".repeat(size / 5)),
+                Arguments.of("schemes one after another", "Bearer ".repeat(size / 7)));
     }
 
     @ParameterizedTest(name = "[{index}] {0}")
@@ -147,6 +152,14 @@ class PersonalDataMaskTest {
         assertThat(thread.isAlive()).as("still masking after %d ms", millis).isFalse();
         assertThat(result.get()).isInstanceOf(String.class);
         assertThat(millis).isLessThan(1_000);
+    }
+
+    // B7: the anchor of the JWT pattern still finds a JWT after a space, an '=' or a quote.
+    @ParameterizedTest
+    @ValueSource(strings = {"t " + JWT, "id_token=" + JWT + "&state=1", "\"" + JWT + "\"", "(" + JWT + ")"})
+    void apply_jwtAfterADelimiter_isMasked(String text) {
+        // Act & Assert
+        assertThat(PersonalDataMask.apply(text)).doesNotContain("eyJ").contains(PersonalDataMask.MASK);
     }
 
     @Test

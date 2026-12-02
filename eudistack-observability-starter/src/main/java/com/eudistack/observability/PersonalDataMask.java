@@ -39,9 +39,14 @@ public final class PersonalDataMask {
     private static final Pattern SECRET_KEY_NAME = Pattern.compile("(?i)" + SECRET_KEY);
 
     private static final Pattern AUTHORIZATION_SCHEME =
-            Pattern.compile("(?i)\\b(Bearer|Basic|DPoP)(\\s+)[A-Za-z0-9._~+/=-]+");
+            Pattern.compile("(?i)\\b(Bearer|Basic|DPoP)(\\s++)[A-Za-z0-9._~+/=-]++");
 
-    private static final Pattern JWT = Pattern.compile("\\beyJ[A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]*){1,4}");
+    /*
+     * Not \b: '-' is not a word character, so "eyJ-eyJ-..." would start a match at every eyJ and read the rest of the
+     * run each time (review EUD-379 B7). The look-behind starts it once per base64url run.
+     */
+    private static final Pattern JWT =
+            Pattern.compile("(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]*+(?:\\.[A-Za-z0-9_-]*+){1,4}");
 
     /*
      * Key, then an optional closing quote (also escaped, \"), then ':' or '=' (also URL-encoded, %3A or %3D), then the
