@@ -2,7 +2,10 @@ package com.eudistack.tenancy.web;
 
 import java.util.Optional;
 
+import com.eudistack.tenancy.TenantContextKeys;
 import com.eudistack.tenancy.TenantSlug;
+
+import org.slf4j.MDC;
 
 /**
  * The tenant of the current call, in a {@link ScopedValue}: immutable and bound to the call, never leaked to the next
@@ -25,11 +28,24 @@ public final class TenantContext {
     }
 
     /**
-     * Runs the task with the tenant bound. Open the transaction inside the task, not before.
+     * Runs the task with the tenant bound, and with it in the MDC under {@code tenantDomain} so its log lines carry
+     * it (ac.md AC-15); the MDC entry of the thread is put back when the task ends. Open the transaction inside the
+     * task, not before.
      *
      * @throws IllegalArgumentException if the slug is not valid
      */
     public static void runWithTenant(String slug, Runnable task) {
-        ScopedValue.where(CURRENT, TenantSlug.require(slug)).run(task);
+        String tenant = TenantSlug.require(slug);
+        String previous = MDC.get(TenantContextKeys.TENANT);
+        MDC.put(TenantContextKeys.TENANT, tenant);
+        try {
+            ScopedValue.where(CURRENT, tenant).run(task);
+        } finally {
+            if (previous == null) {
+                MDC.remove(TenantContextKeys.TENANT);
+            } else {
+                MDC.put(TenantContextKeys.TENANT, previous);
+            }
+        }
     }
 }
