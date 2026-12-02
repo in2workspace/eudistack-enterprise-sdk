@@ -12,6 +12,11 @@ import java.util.concurrent.TimeUnit;
 import com.eudistack.tenancy.TenantContextKeys;
 import com.eudistack.tenancy.testing.TenancyPostgres;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import ch.qos.logback.classic.BasicConfigurator;
+import ch.qos.logback.classic.LoggerContext;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
 import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccessor;
@@ -29,17 +34,26 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestReporter;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.r2dbc.connection.R2dbcTransactionManager;
 import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import org.springframework.util.ClassUtils;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Schedulers;
 
 /**
@@ -60,9 +74,16 @@ class R2dbcObservationIT {
         TenancyPostgres.tenantRole("c", true);
         TenancyPostgres.registry(Map.of("c", "active"));
         TenancyPostgres.superuser("DROP SCHEMA IF EXISTS c_fobs CASCADE");
+        context = application(Application.class).run();
+        ConnectionFactory factory = context.getBean(ConnectionFactory.class);
+        client = DatabaseClient.create(factory);
+        transactional = TransactionalOperator.create(new R2dbcTransactionManager(factory));
+    }
+
+    private static SpringApplicationBuilder application(Class<?> configuration, String... extra) {
         String r2dbc = "r2dbc:postgresql://" + TenancyPostgres.host() + ":" + TenancyPostgres.port() + "/"
                 + TenancyPostgres.database();
-        context = new SpringApplicationBuilder(Application.class)
+        return new SpringApplicationBuilder(configuration)
                 .web(WebApplicationType.NONE)
                 .properties(
                         "spring.application.name=r2dbc-it",
@@ -78,10 +99,7 @@ class R2dbcObservationIT {
                         "spring.flyway.password=" + TenancyPostgres.FLYWAY_PASSWORD,
                         "spring.flyway.locations=classpath:db/observation-test",
                         "eudistack.tenancy.schema-suffix=_fobs")
-                .run();
-        ConnectionFactory factory = context.getBean(ConnectionFactory.class);
-        client = DatabaseClient.create(factory);
-        transactional = TransactionalOperator.create(new R2dbcTransactionManager(factory));
+                .properties(extra);
     }
 
     @AfterAll
@@ -208,6 +226,33 @@ class R2dbcObservationIT {
         assertThat(span.getAttributes().get(AttributeKey.stringKey(TenantContextKeys.TENANT))).isEqualTo("c");
     }
 
+    // AC-15: a real @Scheduled task that handles a record of tenant c.
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void scheduledTask_recordOfTenantC_logsWithTraceAndSpanQueriesWithTheTenantAndLeavesNoSlug(CapturedOutput output) {
+        // Act
+        Sweep sweep = runSweep(output);
+
+        // Assert
+        assertThat(sweep.line().get("trace_id").asText()).isNotEmpty().isEqualTo(sweep.query().getTraceId());
+        assertThat(sweep.line().get("span_id").asText()).isNotEmpty();
+        assertThat(sweep.query().getAttributes().get(AttributeKey.stringKey(TenantContextKeys.TENANT)))
+                .isEqualTo("c");
+        assertThat(sweep.leftBehind()).isEqualTo("null");
+    }
+
+    // AC-15: the line of the task carries the tenant it opened with runWithTenant.
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void scheduledTask_recordOfTenantC_lineCarriesTenantDomainC(CapturedOutput output) {
+        // Act
+        Sweep sweep = runSweep(output);
+
+        // Assert
+        assertThat(sweep.line().get("tenantDomain").asText()).isEqualTo("c");
+        assertThat(sweep.line().get("tenant").asText()).isEqualTo("c");
+    }
+
     // EC-01
     @Test
     void query_noTenant_isPlatform() {
@@ -320,6 +365,50 @@ class R2dbcObservationIT {
         return result;
     }
 
+    /**
+     * Starts the application of the @Scheduled task with the base Logback of the platform (JSON), waits for the task
+     * and returns its JSON line, its SQL span and what its thread kept afterwards.
+     */
+    private static Sweep runSweep(CapturedOutput output) {
+        resetLogback();
+        // Its own exporter: the in-memory one stops accepting spans when the SDK of its context shuts down.
+        InMemorySpanExporter spans = InMemorySpanExporter.create();
+        try (ConfigurableApplicationContext scheduled = application(ScheduledApplication.class,
+                "logging.config=classpath:logback-include-test.xml", "spring.profiles.active=stg")
+                .initializers(ctx -> ctx.getBeanFactory().registerSingleton("inMemorySpanExporter", spans))
+                .run()) {
+            String leftBehind = scheduled.getBean(ScheduledSweep.class).done.asMono().block(Duration.ofSeconds(20));
+            scheduled.getBean(SdkTracerProvider.class).forceFlush().join(10, TimeUnit.SECONDS);
+            SpanData query = spans.getFinishedSpanItems().stream().filter(span -> text(span) != null).findFirst()
+                    .orElseThrow();
+            return new Sweep(jsonLine(output.getAll(), "sweeping record"), query, leftBehind);
+        } catch (Exception e) {
+            throw new AssertionError("The scheduled task did not complete", e);
+        } finally {
+            resetLogback();
+        }
+    }
+
+    private static void resetLogback() {
+        LoggerContext logback = (LoggerContext) LoggerFactory.getILoggerFactory();
+        logback.reset();
+        new BasicConfigurator().configure(logback);
+    }
+
+    private static JsonNode jsonLine(String out, String message) throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        for (String line : out.split("\\R")) {
+            if (line.startsWith("{") && line.contains(message)) {
+                return mapper.readTree(line);
+            }
+        }
+        throw new AssertionError("No JSON line with '" + message + "' in " + out);
+    }
+
+    /** The JSON line of the task, its SQL span and the MDC tenant of its thread once the record is done. */
+    private record Sweep(JsonNode line, SpanData query, String leftBehind) {
+    }
+
     private static <T> T inTenant(String tenant, Mono<T> work) {
         return TenantReactiveContext.runWithTenant(tenant, transactional.transactional(work))
                 .block(Duration.ofSeconds(10));
@@ -347,6 +436,46 @@ class R2dbcObservationIT {
         @Bean
         InMemorySpanExporter inMemorySpanExporter() {
             return SPANS;
+        }
+    }
+
+    /** The task of the sweep: it logs and queries inside the flow of the tenant of its record. */
+    static final class ScheduledSweep {
+
+        private static final Logger LOG = LoggerFactory.getLogger(ScheduledSweep.class);
+
+        final Sinks.One<String> done = Sinks.one();
+        private final DatabaseClient client;
+        private final TransactionalOperator transactional;
+
+        ScheduledSweep(DatabaseClient client, TransactionalOperator transactional) {
+            this.client = client;
+            this.transactional = transactional;
+        }
+
+        @Scheduled(initialDelay = 0, fixedDelay = 3_600_000)
+        void sweep() {
+            try {
+                TenantReactiveContext.runWithTenant("c", transactional.transactional(
+                                Mono.just("record").doOnNext(record -> LOG.info("sweeping record of tenant c"))
+                                        .then(client.sql("SELECT 1").fetch().rowsUpdated())))
+                        .block(Duration.ofSeconds(10));
+                done.tryEmitValue(String.valueOf(MDC.get(TenantContextKeys.TENANT)));
+            } catch (RuntimeException e) {
+                done.tryEmitError(e);
+            }
+        }
+    }
+
+    @SpringBootConfiguration
+    @EnableAutoConfiguration
+    @EnableScheduling
+    static class ScheduledApplication {
+
+        @Bean
+        ScheduledSweep scheduledSweep(ConnectionFactory factory) {
+            return new ScheduledSweep(DatabaseClient.create(factory),
+                    TransactionalOperator.create(new R2dbcTransactionManager(factory)));
         }
     }
 }

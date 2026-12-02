@@ -1,0 +1,3 @@
+<configuration>
+    <include resource="eudistack-logback-base.xml"/>
+</configuration>
