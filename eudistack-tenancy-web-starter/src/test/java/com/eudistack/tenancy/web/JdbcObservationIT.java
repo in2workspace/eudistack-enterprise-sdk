@@ -55,7 +55,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * AC-02, AC-04, AC-14, AC-15, EC-04, NFR-1, NFR-2: the JDBC query span of the Servlet starter, against PostgreSQL 17,
+ * AC-02, AC-04, AC-12, AC-14, AC-15, EC-04, NFR-1, NFR-2, NFR-3: the JDBC query span of the Servlet starter, against PostgreSQL 17,
  * with the platform roles and the OpenTelemetry tracer of Spring Boot writing to an in-memory exporter.
  */
 class JdbcObservationIT {
@@ -147,6 +147,41 @@ class JdbcObservationIT {
             SpanData span = queries.getFirst();
             assertThat(span.getStatus().getStatusCode()).isEqualTo(StatusCode.ERROR);
             assertThat(span.toString()).doesNotContain("x@y.es").doesNotContain("Key (email)=");
+        });
+    }
+
+    // AC-04, NFR-3: the main message of PostgreSQL holds the bound value on a conversion error (22P02).
+    @Test
+    void select_conversionErrorOnABoundValue_errorSpanWithTypeAndSqlStateOnly() {
+        runner.run(context -> {
+            // Act: the service still gets the message of the driver; only the span loses it.
+            assertThatThrownBy(() -> inTenant(context, "a", jdbc -> jdbc.queryForList(
+                    "SELECT email FROM person WHERE id = CAST(? AS INTEGER)", String.class, "Perez-Garcia")))
+                    .hasMessageContaining("Perez-Garcia");
+
+            // Assert
+            SpanData span = queries(context).getFirst();
+            assertThat(span.getStatus().getStatusCode()).isEqualTo(StatusCode.ERROR);
+            assertThat(span.getStatus().getDescription()).doesNotContain("Perez-Garcia");
+            assertThat(span.getEvents()).flatExtracting(event -> event.getAttributes().asMap().values())
+                    .map(Object::toString).anyMatch(value -> value.contains("SQLSTATE 22P02"))
+                    .noneMatch(value -> value.contains("Perez-Garcia"));
+            assertThat(span.toString()).doesNotContain("Perez-Garcia");
+        });
+    }
+
+    // AC-02, NFR-3
+    @Test
+    void query_literalInTheStatement_isMaskedInTheQueryText() {
+        runner.run(context -> {
+            // Act
+            inTenant(context, "a", jdbc -> jdbc.queryForList(
+                    "SELECT id FROM person WHERE email = 'x@y.es'", Long.class));
+
+            // Assert
+            SpanData span = queries(context).getFirst();
+            assertThat(span.getAttributes().get(AttributeKey.stringKey("db.query.text")))
+                    .doesNotContain("x@y.es");
         });
     }
 

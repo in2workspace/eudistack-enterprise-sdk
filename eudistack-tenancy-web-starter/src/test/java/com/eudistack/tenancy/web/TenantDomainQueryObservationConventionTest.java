@@ -8,7 +8,7 @@ import net.ttddyy.observation.tracing.QueryContext;
 import net.ttddyy.observation.tracing.QueryObservationConvention;
 import org.junit.jupiter.api.Test;
 
-/** AC-02, EC-01: the query span carries tenantDomain, or platform without a tenant. */
+/** AC-02, EC-01, NFR-3: the query span carries tenantDomain, or platform without a tenant, and masked values. */
 class TenantDomainQueryObservationConventionTest {
 
     private final TenantDomainQueryObservationConvention convention =
@@ -30,6 +30,18 @@ class TenantDomainQueryObservationConventionTest {
         assertThat(seen[0].getValue()).isEqualTo("a");
         assertThat(convention.getHighCardinalityKeyValues(context).stream().map(KeyValue::getValue))
                 .contains("SELECT 1 WHERE x = ?");
+    }
+
+    @Test
+    void highCardinality_literalInTheStatement_isMasked() {
+        // Arrange: the base convention of datasource-micrometer writes the statement as it is.
+        QueryContext context = new QueryContext();
+        context.getQueries().add("SELECT 1 FROM person WHERE email = 'x@y.es'");
+
+        // Act & Assert
+        assertThat(convention.getHighCardinalityKeyValues(context).stream().map(KeyValue::getValue))
+                .contains("SELECT 1 FROM person WHERE email = '***'")
+                .noneMatch(value -> value.contains("x@y.es"));
     }
 
     @Test

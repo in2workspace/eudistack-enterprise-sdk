@@ -20,7 +20,9 @@ import org.springframework.context.annotation.Configuration;
  * The JDBC query span (design AD-7), only when the service has a business {@link DataSource}: datasource-micrometer
  * wraps the {@link TenantAwareDataSource} once, from outside, and nothing else. The listener is fixed here, not by
  * properties: one span per statement, with the statement and its {@code ?} in {@code db.query.text}, never the bound
- * values, and no span for the connection or the reading of the result. The span carries {@code tenantDomain}.
+ * values, and no span for the connection or the reading of the result. The span carries {@code tenantDomain}; its
+ * attributes go through the mask, and a failure is recorded without the message of the server
+ * ({@link JdbcQueryObservationListener}).
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnClass(DataSourceObservationListener.class)
@@ -36,7 +38,7 @@ public class JdbcObservationConfiguration {
     @Bean
     DataSourceObservationListener dataSourceObservationListener(ObjectProvider<ObservationRegistry> registry,
             ObjectProvider<OpenTelemetryQueryObservationConvention> openTelemetry) {
-        DataSourceObservationListener listener = new DataSourceObservationListener(registry::getObject);
+        DataSourceObservationListener listener = new JdbcQueryObservationListener(registry::getObject);
         listener.setIncludeParameterValues(false);
         listener.setIncludeResultSetOperations(false);
         listener.setSupportedTypes(Set.of(JdbcObservationDocumentation.QUERY));

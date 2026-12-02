@@ -163,6 +163,26 @@ class R2dbcObservationIT {
         assertThat(span.toString()).doesNotContain("x@y.es").doesNotContain("Key (email)=");
     }
 
+    // AC-04, NFR-3: the main message of PostgreSQL holds the bound value on a conversion error (22P02).
+    @Test
+    void select_conversionErrorOnABoundValue_errorSpanWithTypeAndSqlStateOnly() {
+        // Act
+        Throwable failure = Mono.from(TenantReactiveContext.runWithTenant("c", transactional.transactional(
+                        client.sql("SELECT email FROM person WHERE id = CAST($1 AS bigint)").bind(0, "Juan Garcia Lopez")
+                                .fetch().all().collectList())))
+                .then(Mono.<Throwable>empty())
+                .onErrorResume(Mono::just)
+                .block(Duration.ofSeconds(10));
+
+        // Assert
+        assertThat(failure).isNotNull();
+        SpanData span = queries().getFirst();
+        assertThat(span.getStatus().getStatusCode()).isEqualTo(StatusCode.ERROR);
+        assertThat(span.getEvents()).flatExtracting(event -> event.getAttributes().asMap().values())
+                .map(Object::toString).anyMatch(value -> value.contains("SQLSTATE 22P02"));
+        assertThat(span.toString()).doesNotContain("Juan Garcia Lopez");
+    }
+
     // AC-13, AC-15
     @Test
     void query_requestObservationAndOtherScheduler_isChildWithTheTenant() {

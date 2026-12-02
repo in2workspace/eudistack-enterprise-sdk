@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.micrometer.common.KeyValue;
 import io.r2dbc.proxy.observation.QueryContext;
+import io.r2dbc.spi.R2dbcBadGrammarException;
+import io.r2dbc.spi.R2dbcException;
 import org.junit.jupiter.api.Test;
 
 /** AC-03, AC-04: what the R2DBC span keeps of a statement and of its failure. */
@@ -35,26 +37,26 @@ class TenantQueryObservationListenerTest {
     }
 
     @Test
-    void queryFailure_serverDetail_isLeftOut() {
-        // Arrange
-        IllegalStateException failure = new IllegalStateException(
-                "duplicate key value violates unique constraint \"person_email_key\" Detail: Key (email)=(x@y.es)"
-                        + " already exists.\nmore", new RuntimeException("x@y.es"));
+    void queryFailure_serverMessage_isLeftOutAndTheSqlStateKept() {
+        // Arrange: the main message of the server holds the bound value.
+        R2dbcException failure = new R2dbcBadGrammarException(
+                "invalid input syntax for type uuid: \"Juan Garcia Lopez\"\nDetail: x@y.es", "22P02");
 
         // Act
         RuntimeException kept = TenantQueryObservationListener.QueryFailure.of(failure);
 
         // Assert
-        assertThat(kept.getMessage()).isEqualTo("java.lang.IllegalStateException: duplicate key value violates "
-                + "unique constraint \"person_email_key\"");
+        assertThat(kept.getMessage())
+                .isEqualTo("io.r2dbc.spi.R2dbcBadGrammarException: SQLSTATE 22P02")
+                .doesNotContain("Juan").doesNotContain("x@y.es");
         assertThat(kept.getCause()).isNull();
         assertThat(kept.getStackTrace()).isEmpty();
     }
 
     @Test
-    void queryFailure_noMessage_keepsTheType() {
+    void queryFailure_notAnR2dbcException_keepsOnlyTheType() {
         // Act & Assert
-        assertThat(TenantQueryObservationListener.QueryFailure.of(new IllegalStateException()).getMessage())
-                .isEqualTo("java.lang.IllegalStateException: ");
+        assertThat(TenantQueryObservationListener.QueryFailure.of(new IllegalStateException("x@y.es")).getMessage())
+                .isEqualTo("java.lang.IllegalStateException");
     }
 }

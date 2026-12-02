@@ -14,13 +14,15 @@ import io.r2dbc.proxy.observation.ObservationProxyExecutionListener;
 import io.r2dbc.proxy.observation.QueryContext;
 import io.r2dbc.proxy.observation.QueryObservationConvention;
 import io.r2dbc.spi.ConnectionFactory;
+import io.r2dbc.spi.R2dbcException;
 import reactor.util.context.ContextView;
 
 /**
  * The R2DBC query span (design AD-7): one per statement, child of the observation of the request, with the
  * statement and its parameter markers in {@code db.query.text} and the tenant of the Reactor Context in
  * {@code tenantDomain} ({@value #PLATFORM} without one). Bound values are never read, there is no event per row, and
- * an error is recorded by its type and its first line, masked, without the {@code Detail} of the server.
+ * an error is recorded by its type and its SQLSTATE only: the message of the server can hold the bound value
+ * ({@code invalid input syntax for type uuid: "..."}), which the mask does not recognise.
  */
 public class TenantQueryObservationListener extends ObservationProxyExecutionListener {
 
@@ -89,10 +91,7 @@ public class TenantQueryObservationListener extends ObservationProxyExecutionLis
         }
     }
 
-    /**
-     * What the span keeps of a failed statement: the type and the first line of the message, masked. The server
-     * {@code Detail}, which can hold the values of the row, and the cause are left out.
-     */
+    /** What the span keeps of a failed statement: the type and the SQLSTATE, never the message of the server. */
     static final class QueryFailure extends RuntimeException {
 
         private static final long serialVersionUID = 1L;
@@ -102,14 +101,8 @@ public class TenantQueryObservationListener extends ObservationProxyExecutionLis
         }
 
         static QueryFailure of(Throwable failure) {
-            String message = failure.getMessage() == null ? "" : failure.getMessage();
-            int end = message.indexOf('\n');
-            String firstLine = end < 0 ? message : message.substring(0, end);
-            int detail = firstLine.indexOf("Detail:");
-            if (detail >= 0) {
-                firstLine = firstLine.substring(0, detail).strip();
-            }
-            return new QueryFailure(failure.getClass().getName() + ": " + PersonalDataMask.apply(firstLine));
+            String state = failure instanceof R2dbcException r2dbc ? r2dbc.getSqlState() : null;
+            return new QueryFailure(failure.getClass().getName() + (state == null ? "" : ": SQLSTATE " + state));
         }
     }
 }
