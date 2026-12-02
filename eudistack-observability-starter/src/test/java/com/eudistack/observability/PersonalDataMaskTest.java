@@ -5,14 +5,18 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-/** AC-06, AC-07, EC-08, EC-09, ES-02: the base patterns and the extra ones. */
+/** AC-06, AC-07, EC-08, EC-09, ES-02, NFR-2: the base patterns, the extra ones and their bounded cost. */
 class PersonalDataMaskTest {
 
     static final String JWT = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlLXZhbHVl";
@@ -75,6 +79,109 @@ class PersonalDataMaskTest {
 
         // Assert
         assertThat(masked).isEqualTo("Bearer *** Basic *** {\"password\":\"***\",\"user\":\"***\"} 'pin': '***'");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
+        "secret=\"a\\\"bcdef\" end           | bcdef",
+        "{\"password\":\"ab\\\"cd\"}           | cd\"",
+        "password=ab cd                       | cd",
+        "password=ab;cd                       | cd",
+        "{\\\"password\\\":\\\"esc\\\"}    | esc",
+        "password%3Dabc                       | abc",
+        "password%3aabc                       | abc",
+    })
+    void apply_awkwardKeyedValue_leavesNothingOfIt(String text, String residue) {
+        // Act
+        String masked = PersonalDataMask.apply(text.strip());
+
+        // Assert
+        assertThat(masked).doesNotContain(residue.strip()).contains(PersonalDataMask.MASK);
+    }
+
+    @Test
+    void apply_unquotedValue_stopsAtTheNextKey() {
+        // Act & Assert
+        assertThat(PersonalDataMask.apply("password=ab cd user=42 status: ok"))
+                .isEqualTo("password=*** user=42 status: ok");
+    }
+
+    static Stream<Arguments> hostileTexts() {
+        int size = 64 * 1024;
+        return Stream.of(
+                Arguments.of("letters", "a".repeat(size)),
+                Arguments.of("dotted labels", "a.".repeat(size / 2)),
+                Arguments.of("hyphenated words", "ab-".repeat(size / 3)),
+                Arguments.of("e-mail with endless labels", "a@" + "a.".repeat(size / 2)),
+                Arguments.of("e-mail with endless hyphens", "x@" + "a-".repeat(size / 2)),
+                Arguments.of("escaped quotes after a key", "password=" + "\\\"".repeat(size / 2)),
+                Arguments.of("quoted value of escapes", "password=\"" + "\\a".repeat(size / 2)),
+                Arguments.of("value followed by spaces", "password=a" + " ".repeat(size)),
+                Arguments.of("key followed by spaces", "password" + " ".repeat(size) + "x"),
+                Arguments.of("endless JWT", "eyJ" + ".a".repeat(size / 2)),
+                Arguments.of("digits", "1".repeat(size)),
+                Arguments.of("scheme followed by spaces", "Bearer" + " ".repeat(size)));
+    }
+
+    @ParameterizedTest(name = "[{index}] {0}")
+    @MethodSource("hostileTexts")
+    void apply_hostileText_endsQuicklyOnASmallStack(String name, String text) throws Exception {
+        // Arrange: the extra patterns run too, and the stack is the 1 MB of a request thread.
+        new MaskProperties(List.of("EXP-[0-9]{6}")).apply();
+        AtomicReference<Object> result = new AtomicReference<>();
+        Thread thread = new Thread(null, () -> {
+            try {
+                result.set(PersonalDataMask.apply(text));
+            } catch (Throwable failure) {
+                result.set(failure);
+            }
+        }, "mask", 1024 * 1024);
+
+        // Act
+        long start = System.nanoTime();
+        thread.start();
+        thread.join(2_000);
+        long millis = (System.nanoTime() - start) / 1_000_000;
+
+        // Assert
+        assertThat(thread.isAlive()).as("still masking after %d ms", millis).isFalse();
+        assertThat(result.get()).isInstanceOf(String.class);
+        assertThat(millis).isLessThan(1_000);
+    }
+
+    @Test
+    void apply_textLongerThanTheLimit_isCutAndSaysSo() {
+        // Arrange
+        String text = "a".repeat(PersonalDataMask.MAX_LENGTH) + " otp=123456";
+
+        // Act
+        String masked = PersonalDataMask.apply(text);
+
+        // Assert
+        assertThat(masked).hasSize(PersonalDataMask.MAX_LENGTH + PersonalDataMask.CUT.length())
+                .endsWith(PersonalDataMask.CUT).doesNotContain("123456");
+    }
+
+    @Test
+    void apply_extraPatternThatOverflowsTheStack_masksTheWholeText() throws Exception {
+        // Arrange: a repeated group recurses once per character in java.util.regex.
+        new MaskProperties(List.of("(?:a|b)*c")).apply();
+        String text = "x@y.es " + "a".repeat(60_000);
+        AtomicReference<Object> result = new AtomicReference<>();
+        Thread thread = new Thread(null, () -> {
+            try {
+                result.set(PersonalDataMask.apply(text));
+            } catch (Throwable failure) {
+                result.set(failure);
+            }
+        }, "mask", 256 * 1024);
+
+        // Act
+        thread.start();
+        thread.join(5_000);
+
+        // Assert
+        assertThat(result.get()).isEqualTo(PersonalDataMask.MASK);
     }
 
     @ParameterizedTest

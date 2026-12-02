@@ -15,15 +15,26 @@ import java.util.regex.Pattern;
  * {@code tx_code} given by its key ({@code key=value}, {@code key: value}, {@code "key":"value"}; the key is kept);
  * NIE; DNI; and a 9-digit number (the number of a colegiado). A masked value becomes {@value #MASK}, with no prefix
  * of the original left.
+ *
+ * <p>The cost is bounded (design §7, SEC-27): every quantifier that can repeat over attacker text has an upper bound
+ * or runs over a single character class, which {@code java.util.regex} matches without recursion; a text longer than
+ * {@value #MAX_LENGTH} characters is cut, and the cut is said in the text. If a pattern still overflows the stack,
+ * the whole text becomes {@value #MASK}: the original never goes out.
  */
 public final class PersonalDataMask {
 
     /** What replaces a masked value. */
     public static final String MASK = "***";
 
-    /** The names of a key whose value is a secret: alone, or at the end of a longer key. */
+    /** Characters masked; the rest of a longer text is cut and replaced by {@link #CUT}. */
+    public static final int MAX_LENGTH = 65_536;
+
+    /** What ends a text cut at {@link #MAX_LENGTH}. */
+    public static final String CUT = "...[cut]";
+
+    /** The names of a key whose value is a secret: alone, or at the end of a longer key of at most 48 characters. */
     private static final String SECRET_KEY =
-            "[\\w.-]*?(?:password|passwd|pwd|secret|token|api[_-]?key|otp(?:[_-]?code)?|pin(?:[_-]?code)?|tx_code)";
+            "[\\w.-]{0,48}?(?:password|passwd|pwd|secret|token|api[_-]?key|otp(?:[_-]?code)?|pin(?:[_-]?code)?|tx_code)";
 
     private static final Pattern SECRET_KEY_NAME = Pattern.compile("(?i)" + SECRET_KEY);
 
@@ -32,11 +43,22 @@ public final class PersonalDataMask {
 
     private static final Pattern JWT = Pattern.compile("\\beyJ[A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]*){1,4}");
 
-    private static final Pattern SECRET_BY_KEY = Pattern.compile(
-            "(?i)(\\b" + SECRET_KEY + "\\b[\"']?\\s*[:=]\\s*)(\"[^\"]*\"|'[^']*'|[^\\s\"',;&}\\]]+)");
+    /*
+     * Key, then an optional closing quote (also escaped, \"), then ':' or '=' (also URL-encoded, %3A or %3D), then the
+     * value: quoted with escapes inside, quoted with escaped quotes (JSON inside a message), or unquoted up to the end
+     * of the line or a delimiter of a structure (& , } ]). An unquoted value takes spaces and ';' with it, up to the
+     * next "key=" or "key:" (NEXT_KEY): it is safer to mask the rest of the line than to leave the tail of a password.
+     */
+    private static final Pattern SECRET_BY_KEY = Pattern.compile("(?i)(\\b" + SECRET_KEY
+            + "\\b(?:\\\\?[\"'])?\\s{0,8}(?:[:=]|%3[ad])\\s{0,8})"
+            + "(\\\\\"[^\"\\\\]*+\\\\\"|\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+){0,32}\"|'[^'\\\\]*+(?:\\\\.[^'\\\\]*+){0,32}'"
+            + "|[^\\s\"'&,}\\]][^\\r\\n\"'&,}\\]]*+)");
 
-    private static final Pattern EMAIL =
-            Pattern.compile("(?i)[a-z0-9._%+-]+(?:@|%40)[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.[a-z]{2,}");
+    private static final Pattern NEXT_KEY = Pattern.compile("(?<=\\s)[\\w.-]{1,64}\\s{0,8}[:=]");
+
+    /* Local part of at most 64 characters, at most 10 labels of at most 63 characters: RFC 5321 limits. */
+    private static final Pattern EMAIL = Pattern.compile(
+            "(?i)[a-z0-9._%+-]{1,64}(?:@|%40)[a-z0-9-]{1,63}(?:\\.[a-z0-9-]{1,63}){0,9}\\.[a-z]{2,63}");
 
     private static final Pattern NIE = Pattern.compile("(?i)\\b[XYZ]-?\\d{7}-?[A-HJ-NP-TV-Z]\\b");
 
@@ -54,9 +76,19 @@ public final class PersonalDataMask {
         if (text == null || text.isEmpty()) {
             return text;
         }
+        String bounded = text.length() > MAX_LENGTH ? text.substring(0, MAX_LENGTH) + CUT : text;
+        try {
+            return mask(bounded);
+        } catch (StackOverflowError e) {
+            // A pattern recursed too deep (an extra pattern of the service): nothing of the original goes out.
+            return MASK;
+        }
+    }
+
+    private static String mask(String text) {
         String masked = replace(AUTHORIZATION_SCHEME, text, match -> match.group(1) + match.group(2) + MASK);
         masked = replace(JWT, masked, match -> MASK);
-        masked = replace(SECRET_BY_KEY, masked, PersonalDataMask::maskKeyedValue);
+        masked = maskSecretsByKey(masked);
         masked = replace(EMAIL, masked, match -> MASK);
         masked = replace(NIE, masked, match -> MASK);
         masked = replace(DNI, masked, match -> MASK);
@@ -86,11 +118,40 @@ public final class PersonalDataMask {
         extraPatterns = List.copyOf(patterns);
     }
 
-    private static String maskKeyedValue(Matcher match) {
-        String value = match.group(2);
-        char first = value.charAt(0);
-        String masked = first == '"' || first == '\'' ? first + MASK + first : MASK;
-        return match.group(1) + masked;
+    private static String maskSecretsByKey(String text) {
+        Matcher match = SECRET_BY_KEY.matcher(text);
+        StringBuilder result = null;
+        int copied = 0;
+        int from = 0;
+        while (from < text.length() && match.find(from)) {
+            if (result == null) {
+                result = new StringBuilder(text.length());
+            }
+            String value = match.group(2);
+            int valueEnd = match.end(2);
+            String masked;
+            if (value.startsWith("\\\"")) {
+                masked = "\\\"" + MASK + "\\\"";
+            } else if (value.charAt(0) == '"' || value.charAt(0) == '\'') {
+                masked = value.charAt(0) + MASK + value.charAt(0);
+            } else {
+                masked = MASK;
+                Matcher nextKey = NEXT_KEY.matcher(text).region(match.start(2), match.end(2));
+                if (nextKey.find()) {
+                    valueEnd = nextKey.start();
+                    while (valueEnd > match.start(2) && Character.isWhitespace(text.charAt(valueEnd - 1))) {
+                        valueEnd--;
+                    }
+                }
+            }
+            result.append(text, copied, match.start()).append(match.group(1)).append(masked);
+            copied = valueEnd;
+            from = valueEnd;
+        }
+        if (result == null) {
+            return text;
+        }
+        return result.append(text, copied, text.length()).toString();
     }
 
     private static String replace(Pattern pattern, String text, Function<Matcher, String> replacement) {
