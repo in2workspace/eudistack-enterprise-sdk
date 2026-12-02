@@ -124,6 +124,7 @@ class JdbcObservationIT {
             assertThat(span.getAttributes().get(AttributeKey.stringKey("db.query.text")))
                     .isEqualTo(SELECT);
             assertThat(span.getAttributes().get(AttributeKey.stringKey(TenantContextKeys.TENANT))).isEqualTo("a");
+            assertThat(span.getAttributes().get(AttributeKey.stringKey("tenant"))).isEqualTo("a");
             assertThat(span.toString()).doesNotContain("x@y.es").doesNotContain("42,").doesNotContain("=42");
             assertThat(span.getAttributes().asMap().values()).noneMatch(value -> "42".equals(value.toString()));
             assertThat(finished(context)).extracting(SpanData::getName)
@@ -264,6 +265,10 @@ class JdbcObservationIT {
             assertThat(queries(context)).extracting(span ->
                     span.getAttributes().get(AttributeKey.stringKey(TenantContextKeys.TENANT)))
                     .containsExactlyInAnyOrder("a", "platform");
+            // AC-12: the tag of the span and its metric is the tenant of the statement, without MDC.
+            assertThat(queries(context)).allSatisfy(span ->
+                    assertThat(span.getAttributes().get(AttributeKey.stringKey("tenant")))
+                            .isEqualTo(span.getAttributes().get(AttributeKey.stringKey(TenantContextKeys.TENANT))));
         });
     }
 
