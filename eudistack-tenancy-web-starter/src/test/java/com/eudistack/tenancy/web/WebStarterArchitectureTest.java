@@ -32,6 +32,15 @@ class WebStarterArchitectureTest {
                 .check(SDK);
     }
 
+    // EC-07
+    @Test
+    void sdkClasses_servletStarter_doNotCallTheReactorContextPropagationHook() {
+        // Act & Assert
+        noClasses().should().dependOnClassesThat().haveFullyQualifiedName("reactor.core.publisher.Hooks")
+                .because("EC-07: only the WebFlux starter turns on Reactor's automatic context propagation")
+                .check(SDK);
+    }
+
     @Test
     void sdkClasses_servletStarter_doNotDependOnTheWebFluxStarter() {
         // Act & Assert

@@ -10,7 +10,9 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import javax.sql.DataSource;
 
@@ -22,6 +24,11 @@ import com.eudistack.tenancy.testing.TenancyPostgres;
 import com.eudistack.tenancy.web.autoconfigure.WebTenancyAutoConfiguration;
 import com.zaxxer.hikari.HikariDataSource;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import ch.qos.logback.classic.BasicConfigurator;
+import ch.qos.logback.classic.LoggerContext;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
 import io.micrometer.tracing.Tracer;
@@ -36,6 +43,9 @@ import net.ttddyy.observation.boot.autoconfigure.opentelemetry.DataSourceObserva
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestReporter;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.actuate.autoconfigure.observation.ObservationAutoConfiguration;
@@ -43,14 +53,25 @@ import org.springframework.boot.actuate.autoconfigure.opentelemetry.OpenTelemetr
 import org.springframework.boot.actuate.autoconfigure.tracing.MicrometerTracingAutoConfiguration;
 import org.springframework.boot.actuate.autoconfigure.tracing.OpenTelemetryEventPublisherBeansApplicationListener;
 import org.springframework.boot.actuate.autoconfigure.tracing.OpenTelemetryTracingAutoConfiguration;
+import org.springframework.boot.actuate.autoconfigure.scheduling.ScheduledTasksObservabilityAutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
 import org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration;
 import org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration;
 import org.springframework.boot.autoconfigure.transaction.TransactionAutoConfiguration;
+import org.springframework.boot.logging.LoggingInitializationContext;
+import org.springframework.boot.logging.logback.LogbackLoggingSystem;
 import org.springframework.boot.test.context.assertj.AssertableApplicationContext;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.env.MockEnvironment;
+import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -219,35 +240,27 @@ class JdbcObservationIT {
         runner.withBean("worker", ThreadPoolTaskExecutor.class, () -> {
             ThreadPoolTaskExecutor pool = new ThreadPoolTaskExecutor();
             pool.setCorePoolSize(1);
+            pool.setMaxPoolSize(1);
             pool.initialize();
             return pool;
+        }).run(context -> assertTaskCarriesTheRequestAndLeavesNothing(context,
+                context.getBean("worker", ThreadPoolTaskExecutor.class)));
+    }
+
+    // AC-14: the executor of virtual threads, wrapped through its interfaces.
+    @Test
+    void executorTask_virtualThreadsRequestOfTenantA_logsAndQueriesWithTheTraceAndTheTenantOfTheRequest() {
+        runner.withBean("virtual", SimpleAsyncTaskExecutor.class, () -> {
+            SimpleAsyncTaskExecutor virtual = new SimpleAsyncTaskExecutor("v-");
+            virtual.setVirtualThreads(true);
+            return virtual;
         }).run(context -> {
             // Arrange
-            ThreadPoolTaskExecutor worker = context.getBean("worker", ThreadPoolTaskExecutor.class);
-            ObservationRegistry registry = context.getBean(ObservationRegistry.class);
-            Tracer tracer = context.getBean(Tracer.class);
-            JdbcTemplate jdbc = context.getBean(JdbcTemplate.class);
-            TransactionTemplate transaction = context.getBean(TransactionTemplate.class);
-            CompletableFuture<String> mdc = new CompletableFuture<>();
-            Observation request = Observation.start("request", registry);
-            String traceId;
+            Executor virtual = context.getBean("virtual", Executor.class);
+            assertThat(virtual).isInstanceOf(ContextPropagatingExecutor.class);
 
-            // Act
-            try (Observation.Scope scope = request.openScope()) {
-                traceId = tracer.currentSpan().context().traceId();
-                TenantContext.runWithTenant("a", () -> worker.execute(() -> {
-                    transaction.executeWithoutResult(status -> jdbc.queryForList(SELECT, String.class, "n", 1));
-                    mdc.complete(MDC.get("traceId") + "/" + MDC.get(TenantContextKeys.TENANT));
-                }));
-            }
-            String seen = mdc.get(10, TimeUnit.SECONDS);
-            request.stop();
-
-            // Assert
-            assertThat(seen).isEqualTo(traceId + "/a");
-            SpanData query = queries(context).getFirst();
-            assertThat(query.getTraceId()).isEqualTo(traceId);
-            assertThat(query.getAttributes().get(AttributeKey.stringKey(TenantContextKeys.TENANT))).isEqualTo("a");
+            // Act & Assert
+            assertTaskCarriesTheRequestAndLeavesNothing(context, virtual);
         });
     }
 
@@ -270,6 +283,33 @@ class JdbcObservationIT {
                     assertThat(span.getAttributes().get(AttributeKey.stringKey("tenant")))
                             .isEqualTo(span.getAttributes().get(AttributeKey.stringKey(TenantContextKeys.TENANT))));
         });
+    }
+
+    // AC-15: a real @Scheduled task that handles a record of tenant a.
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void scheduledTask_recordOfTenantA_logsWithTraceAndSpanQueriesWithTheTenantAndLeavesNoSlug(CapturedOutput output) {
+        // Act
+        Sweep sweep = runSweep(output);
+
+        // Assert
+        assertThat(sweep.line().get("trace_id").asText()).isNotEmpty().isEqualTo(sweep.query().getTraceId());
+        assertThat(sweep.line().get("span_id").asText()).isNotEmpty();
+        assertThat(sweep.query().getAttributes().get(AttributeKey.stringKey(TenantContextKeys.TENANT)))
+                .isEqualTo("a");
+        assertThat(sweep.leftBehind()).isEqualTo("none/null");
+    }
+
+    // AC-15: the line of the task carries the tenant it opened with runWithTenant.
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void scheduledTask_recordOfTenantA_lineCarriesTenantDomainA(CapturedOutput output) {
+        // Act
+        Sweep sweep = runSweep(output);
+
+        // Assert
+        assertThat(sweep.line().get("tenantDomain").asText()).isEqualTo("a");
+        assertThat(sweep.line().get("tenant").asText()).isEqualTo("a");
     }
 
     // NFR-1: the SET LOCAL runs when the first statement of the transaction is prepared (TenantConnection).
@@ -363,6 +403,132 @@ class JdbcObservationIT {
         }
         connection.commit();
         return result;
+    }
+
+    /**
+     * A task sent from a request of tenant a with an active trace logs (the MDC of its line) and queries with the
+     * traceId, the spanId and the tenant of the request; a later task sent without tenant nor trace sees none.
+     */
+    private void assertTaskCarriesTheRequestAndLeavesNothing(AssertableApplicationContext context, Executor worker)
+            throws Exception {
+        // Arrange
+        ObservationRegistry registry = context.getBean(ObservationRegistry.class);
+        Tracer tracer = context.getBean(Tracer.class);
+        JdbcTemplate jdbc = context.getBean(JdbcTemplate.class);
+        TransactionTemplate transaction = context.getBean(TransactionTemplate.class);
+        CompletableFuture<String> line = new CompletableFuture<>();
+        Observation request = Observation.start("request", registry);
+        String traceId;
+        String spanId;
+
+        // Act
+        try (Observation.Scope scope = request.openScope()) {
+            traceId = tracer.currentSpan().context().traceId();
+            spanId = tracer.currentSpan().context().spanId();
+            TenantContext.runWithTenant("a", () -> worker.execute(() -> {
+                transaction.executeWithoutResult(status -> jdbc.queryForList(SELECT, String.class, "n", 1));
+                line.complete(ids());
+            }));
+        }
+        String seen = line.get(10, TimeUnit.SECONDS);
+        request.stop();
+        CompletableFuture<String> later = new CompletableFuture<>();
+        worker.execute(() -> later.complete(ids() + "/" + TenantContext.current().orElse("none")));
+
+        // Assert
+        assertThat(seen).isEqualTo(traceId + "/" + spanId + "/a");
+        SpanData query = queries(context).getFirst();
+        assertThat(query.getTraceId()).isEqualTo(traceId);
+        assertThat(query.getAttributes().get(AttributeKey.stringKey(TenantContextKeys.TENANT))).isEqualTo("a");
+        assertThat(later.get(10, TimeUnit.SECONDS)).isEqualTo("null/null/null/none");
+    }
+
+    private static String ids() {
+        return MDC.get("traceId") + "/" + MDC.get("spanId") + "/" + MDC.get(TenantContextKeys.TENANT);
+    }
+
+    private Sweep runSweep(CapturedOutput output) {
+        LogbackLoggingSystem logging = jsonLogging();
+        AtomicReference<Sweep> sweep = new AtomicReference<>();
+        try {
+            runner.withConfiguration(AutoConfigurations.of(ScheduledTasksObservabilityAutoConfiguration.class))
+                    .withUserConfiguration(ScheduledSweepConfiguration.class).run(context -> {
+                String leftBehind = context.getBean(ScheduledSweep.class).done.get(10, TimeUnit.SECONDS);
+                sweep.set(new Sweep(jsonLine(output.getAll(), "sweeping record"), queries(context).getFirst(),
+                        leftBehind));
+            });
+        } finally {
+            restoreLogging(logging);
+        }
+        return sweep.get();
+    }
+
+    /** The JSON line of the task, its SQL span and what its thread kept (tenant of the scope / MDC) afterwards. */
+    private record Sweep(JsonNode line, SpanData query, String leftBehind) {
+    }
+
+    private LogbackLoggingSystem jsonLogging() {
+        LogbackLoggingSystem system = new LogbackLoggingSystem(getClass().getClassLoader());
+        MockEnvironment environment = new MockEnvironment().withProperty("spring.application.name", "jdbc-it");
+        environment.setActiveProfiles("stg");
+        system.beforeInitialize();
+        system.initialize(new LoggingInitializationContext(environment), "classpath:logback-include-test.xml", null);
+        return system;
+    }
+
+    private static void restoreLogging(LogbackLoggingSystem system) {
+        system.cleanUp();
+        LoggerContext logback = (LoggerContext) LoggerFactory.getILoggerFactory();
+        logback.reset();
+        new BasicConfigurator().configure(logback);
+    }
+
+    private static JsonNode jsonLine(String out, String message) throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        for (String line : out.split("\\R")) {
+            if (line.startsWith("{") && line.contains(message)) {
+                return mapper.readTree(line);
+            }
+        }
+        throw new AssertionError("No JSON line with '" + message + "' in " + out);
+    }
+
+    /** What the scheduled task leaves: the tenant of its thread after the record, and its MDC. */
+    static final class ScheduledSweep {
+
+        private static final Logger LOG = LoggerFactory.getLogger(ScheduledSweep.class);
+
+        final CompletableFuture<String> done = new CompletableFuture<>();
+        private final JdbcTemplate jdbc;
+        private final TransactionTemplate transaction;
+
+        ScheduledSweep(JdbcTemplate jdbc, TransactionTemplate transaction) {
+            this.jdbc = jdbc;
+            this.transaction = transaction;
+        }
+
+        @Scheduled(initialDelay = 0, fixedDelay = 3_600_000)
+        void sweep() {
+            try {
+                TenantContext.runWithTenant("a", () -> {
+                    LOG.info("sweeping record of tenant a");
+                    transaction.executeWithoutResult(status -> jdbc.queryForList(SELECT, String.class, "n", 1));
+                });
+                done.complete(TenantContext.current().orElse("none") + "/" + MDC.get(TenantContextKeys.TENANT));
+            } catch (RuntimeException e) {
+                done.completeExceptionally(e);
+            }
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableScheduling
+    static class ScheduledSweepConfiguration {
+
+        @Bean
+        ScheduledSweep scheduledSweep(JdbcTemplate jdbc, TransactionTemplate transaction) {
+            return new ScheduledSweep(jdbc, transaction);
+        }
     }
 
     private static void inTenant(AssertableApplicationContext context, String tenant, JdbcWork work) {
