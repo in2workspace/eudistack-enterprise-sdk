@@ -26,8 +26,14 @@ import io.opentelemetry.exporter.otlp.trace.OtlpGrpcSpanExporter;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.testing.trace.TestSpanData;
 import io.opentelemetry.sdk.trace.data.StatusData;
+import ch.qos.logback.classic.BasicConfigurator;
+import ch.qos.logback.classic.LoggerContext;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.actuate.autoconfigure.logging.OpenTelemetryLoggingAutoConfiguration;
 import org.springframework.boot.actuate.autoconfigure.logging.otlp.OtlpLoggingAutoConfiguration;
@@ -39,7 +45,12 @@ import org.springframework.boot.actuate.autoconfigure.tracing.MicrometerTracingA
 import org.springframework.boot.actuate.autoconfigure.tracing.OpenTelemetryTracingAutoConfiguration;
 import org.springframework.boot.actuate.autoconfigure.tracing.otlp.OtlpTracingAutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.logging.LoggingInitializationContext;
+import org.springframework.boot.logging.logback.LogbackLoggingSystem;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.mock.env.MockEnvironment;
 
 /** AC-09, AC-10, ES-01: the three signals reach an OTLP gRPC collector through the channel of the SDK. */
 class OtlpGrpcExportIT {
@@ -113,6 +124,43 @@ class OtlpGrpcExportIT {
                         context.getBean(MeterRegistry.class).counter("sdk.test.counter").increment();
                     }).doesNotThrowAnyException();
                 });
+    }
+
+    // ES-01: the export failure is in the local log, which is masked like every line.
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void export_collectorDown_failureIsInTheLocalLogWithoutPersonalData(CapturedOutput output) throws IOException {
+        // Arrange: the base Logback of the platform (JSON, masked) with the JUL bridge that Spring Boot installs.
+        int port;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            port = socket.getLocalPort();
+        }
+        LogbackLoggingSystem system = new LogbackLoggingSystem(getClass().getClassLoader());
+        MockEnvironment environment = new MockEnvironment().withProperty("spring.application.name", "sdk-test");
+        environment.setActiveProfiles("stg");
+        system.beforeInitialize();
+        system.initialize(new LoggingInitializationContext(environment), "classpath:logback-include-test.xml", null);
+        Logger log = LoggerFactory.getLogger("com.eudistack.test");
+        try {
+            // Act: personal data in the log and in the MDC while the collector is down; the context flushes on close.
+            runner.withPropertyValues("OTEL_COLLECTOR_GRPC_URL=http://127.0.0.1:" + port).run(context -> {
+                assertThat(context).hasNotFailed();
+                MDC.put("user", "x@y.es");
+                log.info("login of x@y.es with otp=482913");
+                MDC.clear();
+                context.getBean(OpenTelemetry.class).getTracer("sdk-test").spanBuilder("operation").startSpan().end();
+            });
+
+            // Assert
+            assertThat(output.getAll()).containsIgnoringCase("Failed to export").contains("login of *** with otp=***")
+                    .doesNotContain("x@y.es").doesNotContain("482913");
+        } finally {
+            MDC.clear();
+            system.cleanUp();
+            LoggerContext logback = (LoggerContext) LoggerFactory.getILoggerFactory();
+            logback.reset();
+            new BasicConfigurator().configure(logback);
+        }
     }
 
     @Test

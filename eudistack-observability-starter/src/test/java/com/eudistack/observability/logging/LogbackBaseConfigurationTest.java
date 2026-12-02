@@ -44,6 +44,15 @@ class LogbackBaseConfigurationTest {
             + " mail x@y.es password=hunter2 secret=s3cr3t token=t0k3n otp=482913 pin=7391 dni 12345678Z"
             + " nie X1234567L colegiado 280012345";
 
+    // EC-08: the e-mail encoded with %40 and the JSON with "password":"<value>" inside a message.
+    private static final String EC08_MESSAGE = "Authorization: Bearer tkn-9f8e7d Basic Y3JlZDEyMw== mail"
+            + " juan.perez%40example.es body {\"password\":\"pw-Zq81\",\"user\":\"ana\"}";
+    private static final List<String> EC08_VALUES = List.of("tkn-9f8e7d", "Y3JlZDEyMw==", "juan.perez", "example.es",
+            "pw-Zq81", JWT, CAUSE_JWT, "482913");
+
+    // The default limit of the OpenTelemetry appender (numLogsCapturedBeforeOtelInstall).
+    private static final int BUFFER_LIMIT = 1000;
+
     private static final List<String> NUMBERS = List.of("482913", "7391", "280012345", "99887766");
 
     private static final Logger LOG = LoggerFactory.getLogger("com.eudistack.test");
@@ -243,6 +252,83 @@ class LogbackBaseConfigurationTest {
         assertThat(exported.getFinishedLogRecordItems()).singleElement()
                 .satisfies(record -> assertThat(record.getBodyValue().asString())
                         .isEqualTo("early otp=***"));
+    }
+
+    // EC-08
+    @Test
+    void textLine_bearerBasicPercentEncodedMailAndJsonPassword_keepsTheWordsAndMasksTheValues(CapturedOutput output) {
+        // Arrange
+        initialize("local");
+
+        // Act
+        LOG.error(EC08_MESSAGE, exception());
+
+        // Assert
+        assertThat(output.getOut()).contains("Bearer ***").contains("Basic ***")
+                .contains("\"password\":\"***\"").contains("\"user\":\"ana\"")
+                .contains("Caused by").contains("Suppressed");
+        EC08_VALUES.forEach(value -> assertThat(output.getOut()).doesNotContain(value));
+    }
+
+    // EC-08
+    @Test
+    void jsonLine_bearerBasicPercentEncodedMailAndJsonPassword_keepsTheWordsAndMasksTheValues(CapturedOutput output)
+            throws Exception {
+        // Arrange
+        initialize("stg");
+
+        // Act
+        LOG.error(EC08_MESSAGE, exception());
+
+        // Assert
+        String line = lastLine(output.getOut());
+        JsonNode json = new ObjectMapper().readTree(line);
+        assertThat(json.get("message").asText()).contains("Bearer ***").contains("Basic ***")
+                .contains("\"password\":\"***\"").contains("\"user\":\"ana\"");
+        assertThat(json.get("stack_trace").asText()).contains("Caused by").contains("Suppressed");
+        EC08_VALUES.forEach(value -> assertThat(line).doesNotContain(value));
+    }
+
+    // EC-08
+    @Test
+    void otlpRecord_bearerBasicPercentEncodedMailAndJsonPassword_keepsTheWordsAndMasksTheValues() {
+        // Arrange
+        initialize("stg");
+        install();
+
+        // Act
+        LOG.error(EC08_MESSAGE, exception());
+
+        // Assert
+        LogRecordData record = exported.getFinishedLogRecordItems().getLast();
+        String body = record.getBodyValue().asString();
+        assertThat(body).contains("Bearer ***").contains("Basic ***").contains("\"password\":\"***\"")
+                .contains("\"user\":\"ana\"");
+        assertThat(record.getAttributes().get(AttributeKey.stringKey("exception.stacktrace")))
+                .contains("Caused by").contains("Suppressed");
+        String everything = body + record.getAttributes();
+        EC08_VALUES.forEach(value -> assertThat(everything).doesNotContain(value));
+    }
+
+    // ES-04
+    @Test
+    void otlpRecord_loggedBeforeInstallAboveTheBuffer_areDiscardedWithoutErrorAndTheKeptOnesAreMasked() {
+        // Arrange
+        initialize("stg");
+
+        // Act
+        for (int i = 0; i < BUFFER_LIMIT + 50; i++) {
+            LOG.info("early {} otp=482913 for x@y.es", i);
+        }
+        install();
+
+        // Assert: the first ones are kept, in order and masked; the rest above the limit is discarded.
+        List<LogRecordData> records = exported.getFinishedLogRecordItems();
+        assertThat(records).hasSize(BUFFER_LIMIT);
+        assertThat(records.getFirst().getBodyValue().asString()).isEqualTo("early 0 otp=***");
+        assertThat(records.getLast().getBodyValue().asString()).isEqualTo("early " + (BUFFER_LIMIT - 1) + " otp=***");
+        records.forEach(record -> assertThat(record.getBodyValue().asString())
+                .doesNotContain("482913").doesNotContain("x@y.es"));
     }
 
     @Test
