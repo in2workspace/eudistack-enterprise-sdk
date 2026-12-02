@@ -17,9 +17,12 @@ import java.util.regex.Pattern;
  * of the original left.
  *
  * <p>The cost is bounded (design §7, SEC-27): every quantifier that can repeat over attacker text has an upper bound
- * or runs over a single character class, which {@code java.util.regex} matches without recursion; a text longer than
- * {@value #MAX_LENGTH} characters is cut, and the cut is said in the text. If a pattern still overflows the stack,
- * the whole text becomes {@value #MASK}: the original never goes out.
+ * or is possessive, which {@code java.util.regex} matches without recursion and without going back; a pattern that
+ * can start inside a run of characters starts only at the beginning of the run, so the run is read once. A text
+ * longer than {@value #MAX_LENGTH} characters is cut before it is masked, and the cut is said in the text. The cut
+ * never splits a word: it goes back to the start of the word it falls in, so no prefix of a JWT, an e-mail or a DNI
+ * is left. If a pattern still overflows the stack, the whole text becomes {@value #MASK}: the original never goes
+ * out.
  */
 public final class PersonalDataMask {
 
@@ -74,6 +77,9 @@ public final class PersonalDataMask {
     /* The longest text NEXT_KEY can match. */
     private static final int NEXT_KEY_SPAN = 64 + 8 + 1;
 
+    /* The characters of a word the cut does not split: those of a JWT, a credential, an e-mail and a DNI or NIE. */
+    private static final String WORD_SYMBOLS = "._%+@~/=-";
+
     /* Local part of at most 64 characters, at most 10 labels of at most 63 characters: RFC 5321 limits. */
     private static final Pattern EMAIL = Pattern.compile(
             "(?i)[a-z0-9._%+-]{1,64}(?:@|%40)[a-z0-9-]{1,63}(?:\\.[a-z0-9-]{1,63}){0,9}\\.[a-z]{2,63}");
@@ -94,13 +100,34 @@ public final class PersonalDataMask {
         if (text == null || text.isEmpty()) {
             return text;
         }
-        String bounded = text.length() > MAX_LENGTH ? text.substring(0, MAX_LENGTH) + CUT : text;
+        boolean cut = text.length() > MAX_LENGTH;
+        String bounded = cut ? text.substring(0, cutPoint(text)) : text;
         try {
-            return mask(bounded);
+            String masked = mask(bounded);
+            return cut ? masked + CUT : masked;
         } catch (StackOverflowError e) {
             // A pattern recursed too deep (an extra pattern of the service): nothing of the original goes out.
             return MASK;
         }
+    }
+
+    /*
+     * Masking after the cut would leave the prefix of a value that the cut splits (review EUD-379 W3). The cut goes
+     * back to the start of the word it falls in; a value by key that it splits is masked to the end of the text.
+     */
+    private static int cutPoint(String text) {
+        int cut = MAX_LENGTH;
+        while (cut > 0 && isWordCharacter(text.charAt(cut - 1)) && isWordCharacter(text.charAt(cut))) {
+            cut--;
+        }
+        if (cut > 0 && Character.isHighSurrogate(text.charAt(cut - 1))) {
+            cut--;
+        }
+        return cut;
+    }
+
+    private static boolean isWordCharacter(char character) {
+        return Character.isLetterOrDigit(character) || WORD_SYMBOLS.indexOf(character) >= 0;
     }
 
     private static String mask(String text) {

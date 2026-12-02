@@ -132,7 +132,8 @@ class PersonalDataMaskTest {
                 Arguments.of("unclosed quotes", "password=\"".repeat(size / 10)),
                 Arguments.of("unclosed escaped quotes", "password=\\\"".repeat(size / 11)),
                 Arguments.of("secret keys in one run", "pwd-".repeat(size / 4)),
-                Arguments.of("NIE starts in one run", "X-1234567-".repeat(size / 10)));
+                Arguments.of("NIE starts in one run", "X-1234567-".repeat(size / 10)),
+                Arguments.of("longer than the limit, one word", "a".repeat(size + 4_096)));
     }
 
     @ParameterizedTest(name = "[{index}] {0}")
@@ -206,6 +207,27 @@ class PersonalDataMaskTest {
 
         // Assert
         assertThat(result.get()).isEqualTo("password=\"***\" user=1");
+    }
+
+    // W3: the cut never leaves the start of a value it splits.
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+        "juan.perez@example.es tail                 | juan",
+        "12345678Z tail                             | 1234",
+        JWT + " tail                                | eyJ",
+        "{\"password\":\"SuperSecretValue123\"}     | Super",
+        "Authorization: Bearer abcdefghijklmnop     | abcd",
+    })
+    void apply_cutInsideAValue_leavesNoPrefixOfIt(String tail, String prefix) {
+        // Arrange: the cut falls inside the value, a few characters after its start.
+        String text = "x".repeat(PersonalDataMask.MAX_LENGTH - 6 - tail.strip().indexOf(prefix.strip())) + " "
+                + tail.strip();
+
+        // Act
+        String masked = PersonalDataMask.apply(text);
+
+        // Assert
+        assertThat(masked).endsWith(PersonalDataMask.CUT).doesNotContain(prefix.strip());
     }
 
     @Test
