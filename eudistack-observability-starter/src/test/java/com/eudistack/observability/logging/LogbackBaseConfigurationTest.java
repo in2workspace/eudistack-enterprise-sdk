@@ -1,5 +1,6 @@
 package com.eudistack.observability.logging;
 
+import static net.logstash.logback.argument.StructuredArguments.kv;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
@@ -42,6 +43,8 @@ class LogbackBaseConfigurationTest {
     private static final String MESSAGE = "jwt " + JWT + " Authorization: Bearer abc.def-1 Basic dXNlcjpwYXNz"
             + " mail x@y.es password=hunter2 secret=s3cr3t token=t0k3n otp=482913 pin=7391 dni 12345678Z"
             + " nie X1234567L colegiado 280012345";
+
+    private static final List<String> NUMBERS = List.of("482913", "7391", "280012345", "99887766");
 
     private static final Logger LOG = LoggerFactory.getLogger("com.eudistack.test");
 
@@ -98,6 +101,66 @@ class LogbackBaseConfigurationTest {
         assertThat(json.get("message").asText()).contains("Bearer ***").contains("password=***");
         assertThat(json.get("stack_trace").asText()).contains("IllegalStateException");
         VALUES.forEach(value -> assertThat(line).doesNotContain(value));
+    }
+
+    @Test
+    void textLine_numericArguments_areMaskedByKey(CapturedOutput output) {
+        // Arrange
+        initialize("local");
+
+        // Act
+        logNumbers();
+
+        // Assert
+        NUMBERS.forEach(value -> assertThat(output.getOut()).doesNotContain(value));
+    }
+
+    @Test
+    void jsonLine_numericArguments_areMaskedByKeyAsOverOtlp(CapturedOutput output) throws Exception {
+        // Arrange
+        initialize("stg");
+
+        // Act
+        logNumbers();
+
+        // Assert
+        String line = lastLine(output.getOut());
+        JsonNode json = new ObjectMapper().readTree(line);
+        assertThat(json.get("otp").asText()).isEqualTo("***");
+        assertThat(json.get("pin").asText()).isEqualTo("***");
+        assertThat(json.get("password").asText()).isEqualTo("***");
+        assertThat(json.get("colegiado").asText()).isEqualTo("***");
+        assertThat(json.get("attempts").isNumber()).isTrue();
+        assertThat(json.get("attempts").asInt()).isEqualTo(3);
+        NUMBERS.forEach(value -> assertThat(line).doesNotContain(value));
+    }
+
+    @Test
+    void jsonLine_timestamp_isNotMasked(CapturedOutput output) throws Exception {
+        // Arrange
+        initialize("stg");
+
+        // Act
+        LOG.info("time");
+
+        // Assert
+        JsonNode json = new ObjectMapper().readTree(lastLine(output.getOut()));
+        assertThat(json.get("@timestamp").asText()).doesNotContain("***");
+    }
+
+    @Test
+    void otlpRecord_numericArguments_areMaskedByKey() {
+        // Arrange
+        initialize("stg");
+        install();
+
+        // Act
+        logNumbers();
+
+        // Assert
+        LogRecordData record = exported.getFinishedLogRecordItems().getLast();
+        String everything = record.getBodyValue().asString() + record.getAttributes();
+        NUMBERS.forEach(value -> assertThat(everything).doesNotContain(value));
     }
 
     @Test
@@ -172,13 +235,14 @@ class LogbackBaseConfigurationTest {
         initialize("stg");
 
         // Act
+        // An unquoted secret takes the rest of the line up to the next key (review EUD-379 W1).
         LOG.info("early otp=482913 for x@y.es");
         install();
 
         // Assert
         assertThat(exported.getFinishedLogRecordItems()).singleElement()
                 .satisfies(record -> assertThat(record.getBodyValue().asString())
-                        .isEqualTo("early otp=*** for ***"));
+                        .isEqualTo("early otp=***"));
     }
 
     @Test
@@ -207,6 +271,11 @@ class LogbackBaseConfigurationTest {
         // Assert
         assertThat(exported.getFinishedLogRecordItems()).extracting(r -> r.getBodyValue().asString())
                 .contains("connected");
+    }
+
+    private static void logNumbers() {
+        LOG.atInfo().addKeyValue("password", 99887766).addKeyValue("attempts", 3)
+                .log("codes {} {} {}", kv("otp", 482913), kv("pin", 7391), kv("colegiado", 280012345L));
     }
 
     private void initialize(String profile) {
