@@ -10,7 +10,6 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import com.eudistack.tenancy.TenantContextKeys;
-import com.eudistack.tenancy.TenantSessionSql;
 import com.eudistack.tenancy.testing.TenancyPostgres;
 
 import io.micrometer.observation.Observation;
@@ -233,53 +232,92 @@ class R2dbcObservationIT {
         assertThat(context.getBeansOfType(ConnectionFactory.class)).hasSize(1);
     }
 
-    // NFR-1, NFR-2
+    // NFR-1: the SET LOCAL runs in beginTransaction, in its own round trip after BEGIN (TenantAwareConnection). It is
+    // the beginTransaction of tenant c through the proxy less a bare BEGIN on the pool, both interleaved.
     @Test
-    void setLocalAndObserver_throughTheProxy_stayBelowOneMillisecond(TestReporter reporter) {
+    void setLocal_beginTransactionThroughTheProxy_staysBelowOneMillisecond(TestReporter reporter) {
+        // Arrange
+        ConnectionFactory observed = context.getBean(ConnectionFactory.class);
+        ConnectionFactory tenancy = (ConnectionFactory) ((Wrapped<?>) observed).unwrap();
+        ConnectionFactory pool = ((TenantAwareConnectionFactory) tenancy).unwrap();
+
+        // Act
+        long[] medians = measure(pool, observed, true);
+
+        // Assert
+        long setLocal = medians[1] - medians[0];
+        reporter.publishEntry("NFR-1 R2DBC SET LOCAL in beginTransaction through the proxy", setLocal / 1_000
+                + " µs median (beginTransaction " + medians[1] / 1_000 + " µs, bare BEGIN " + medians[0] / 1_000
+                + " µs)");
+        assumeTrue(setLocal < 1_000_000L, () -> "NFR-1 NOT MET in this environment: SET LOCAL through the proxy "
+                + setLocal / 1_000 + " µs (threshold 1000 µs)");
+    }
+
+    // NFR-2: what the observer adds to a statement inside the transaction, with and without the proxy interleaved.
+    @Test
+    void observer_overheadInsideTheTransaction_staysBelowOneMillisecond(TestReporter reporter) {
         // Arrange
         ConnectionFactory observed = context.getBean(ConnectionFactory.class);
         ConnectionFactory unobserved = (ConnectionFactory) ((Wrapped<?>) observed).unwrap();
 
-        // Act: the path without the proxy first, so the first, cold measure is not the one under test.
-        long withoutProxy = median(unobserved, "SELECT 1");
-        long withProxy = median(observed, "SELECT 1");
-        long setLocal = median(observed, TenantSessionSql.forTenant("c", "c_fobs"));
+        // Act
+        long[] medians = measure(unobserved, observed, false);
 
-        // Assert
-        long overhead = Math.max(0, withProxy - withoutProxy);
-        reporter.publishEntry("NFR-1 R2DBC through the proxy", setLocal / 1_000 + " µs median");
-        reporter.publishEntry("NFR-2 R2DBC observer", overhead / 1_000 + " µs median overhead");
-        assumeTrue(setLocal < 1_000_000L, () -> "NFR-1 NOT MET in this environment: SET LOCAL through the proxy "
-                + setLocal / 1_000 + " µs (threshold 1000 µs)");
+        // Assert: the difference is reported as it is, negative included.
+        long overhead = medians[1] - medians[0];
+        reporter.publishEntry("NFR-2 R2DBC observer", overhead / 1_000 + " µs median overhead (without "
+                + medians[0] / 1_000 + " µs, with " + medians[1] / 1_000 + " µs)");
         assumeTrue(overhead < 1_000_000L, () -> "NFR-2 NOT MET in this environment: observer overhead "
                 + overhead / 1_000 + " µs (threshold 1000 µs)");
     }
 
-    /** Median over 200 measures, after 20 of warm-up, of one statement inside an open transaction of tenant c. */
-    private static long median(ConnectionFactory factory, String sql) {
+    /**
+     * Medians over 200 measures, after 20 of warm-up, in transactions of tenant c, of the first and the second
+     * factory, one measure of each per iteration so that drift touches both alike. With {@code begin}, the measure
+     * is {@code beginTransaction}, which runs the SET LOCAL; otherwise it is a statement after it.
+     */
+    private static long[] measure(ConnectionFactory first, ConnectionFactory second, boolean begin) {
         int warmup = 20;
         int iterations = 200;
-        long[] nanos = new long[iterations];
-        Connection connection = Mono.from(factory.create()).block(Duration.ofSeconds(10));
+        long[][] nanos = new long[2][iterations];
+        Connection one = Mono.from(first.create()).block(Duration.ofSeconds(10));
+        Connection two = second == first ? one : Mono.from(second.create()).block(Duration.ofSeconds(10));
+        Connection[] connections = {one, two};
         try {
-            Mono.from(connection.beginTransaction()).contextWrite(ctx -> ctx.put(TenantContextKeys.TENANT, "c"))
-                    .block(Duration.ofSeconds(10));
             for (int i = 0; i < warmup + iterations; i++) {
-                long start = System.nanoTime();
-                Mono.from(connection.createStatement(sql).execute())
-                        .flatMap(result -> Mono.from(result.getRowsUpdated()))
-                        .contextWrite(ctx -> ctx.put(TenantContextKeys.TENANT, "c"))
-                        .block(Duration.ofSeconds(10));
-                if (i >= warmup) {
-                    nanos[i - warmup] = System.nanoTime() - start;
+                for (int side = 0; side < 2; side++) {
+                    long nano = once(connections[side], begin);
+                    if (i >= warmup) {
+                        nanos[side][i - warmup] = nano;
+                    }
                 }
             }
-            Mono.from(connection.rollbackTransaction()).block(Duration.ofSeconds(10));
         } finally {
-            Mono.from(connection.close()).block(Duration.ofSeconds(10));
+            Mono.from(one.close()).block(Duration.ofSeconds(10));
+            if (two != one) {
+                Mono.from(two.close()).block(Duration.ofSeconds(10));
+            }
         }
-        Arrays.sort(nanos);
-        return nanos[iterations / 2];
+        Arrays.sort(nanos[0]);
+        Arrays.sort(nanos[1]);
+        return new long[] {nanos[0][iterations / 2], nanos[1][iterations / 2]};
+    }
+
+    private static long once(Connection connection, boolean begin) {
+        long start = System.nanoTime();
+        Mono.from(connection.beginTransaction()).contextWrite(ctx -> ctx.put(TenantContextKeys.TENANT, "c"))
+                .block(Duration.ofSeconds(10));
+        long result = System.nanoTime() - start;
+        if (!begin) {
+            long statement = System.nanoTime();
+            Mono.from(connection.createStatement("SELECT 1").execute())
+                    .flatMap(executed -> Mono.from(executed.getRowsUpdated()))
+                    .contextWrite(ctx -> ctx.put(TenantContextKeys.TENANT, "c"))
+                    .block(Duration.ofSeconds(10));
+            result = System.nanoTime() - statement;
+        }
+        Mono.from(connection.rollbackTransaction()).block(Duration.ofSeconds(10));
+        return result;
     }
 
     private static <T> T inTenant(String tenant, Mono<T> work) {

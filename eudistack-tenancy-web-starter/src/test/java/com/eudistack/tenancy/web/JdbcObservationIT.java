@@ -272,53 +272,69 @@ class JdbcObservationIT {
         });
     }
 
-    // NFR-1, NFR-2
+    // NFR-1: the SET LOCAL runs when the first statement of the transaction is prepared (TenantConnection).
     @Test
-    void setLocalAndObserver_throughTheProxy_stayBelowOneMillisecond(TestReporter reporter) {
+    void setLocal_throughTheProxy_staysBelowOneMillisecond(TestReporter reporter) {
+        runner.run(context -> {
+            // Arrange
+            DataSource observed = context.getBean(DataSource.class);
+
+            // Act
+            long[] setLocal = measure(observed, observed, true);
+
+            // Assert
+            long median = setLocal[0];
+            reporter.publishEntry("NFR-1 JDBC SET LOCAL through the proxy", median / 1_000 + " µs median");
+            assumeTrue(median < 1_000_000L, () -> "NFR-1 NOT MET in this environment: SET LOCAL through the proxy "
+                    + median / 1_000 + " µs (threshold 1000 µs)");
+        });
+    }
+
+    // NFR-2: what the observer adds to a statement inside the transaction, with and without the proxy interleaved.
+    @Test
+    void observer_overheadInsideTheTransaction_staysBelowOneMillisecond(TestReporter reporter) {
         runner.run(context -> {
             // Arrange
             DataSource observed = context.getBean(DataSource.class);
             DataSource unobserved = (DataSource) ((ProxyJdbcObject) observed).getTarget();
 
-            // Act: the path without the proxy first, so the first, cold measure is not the one under test.
-            long withoutProxy = median(unobserved, false);
-            long withProxy = median(observed, false);
-            long setLocal = median(observed, true);
+            // Act
+            long[] medians = measure(unobserved, observed, false);
 
-            // Assert
-            long overhead = Math.max(0, withProxy - withoutProxy);
-            reporter.publishEntry("NFR-1 JDBC through the proxy", setLocal / 1_000 + " µs median");
-            reporter.publishEntry("NFR-2 JDBC observer", overhead / 1_000 + " µs median overhead");
-            assumeTrue(setLocal < 1_000_000L, () -> "NFR-1 NOT MET in this environment: SET LOCAL through the proxy "
-                    + setLocal / 1_000 + " µs (threshold 1000 µs)");
+            // Assert: the difference is reported as it is, negative included.
+            long overhead = medians[1] - medians[0];
+            reporter.publishEntry("NFR-2 JDBC observer", overhead / 1_000 + " µs median overhead (without "
+                    + medians[0] / 1_000 + " µs, with " + medians[1] / 1_000 + " µs)");
             assumeTrue(overhead < 1_000_000L, () -> "NFR-2 NOT MET in this environment: observer overhead "
                     + overhead / 1_000 + " µs (threshold 1000 µs)");
         });
     }
 
     /**
-     * Median over 200 measures, after 20 of warm-up, of the first statement of a transaction of tenant a: its
-     * preparation, which runs the SET LOCAL, or its execution.
+     * Medians over 200 measures, after 20 of warm-up, in transactions of tenant a, of the first and the second data
+     * source, one measure of each per iteration so that drift touches both alike. With {@code preparation}, the
+     * measure is the preparation of the first statement, which runs the SET LOCAL; otherwise it is the preparation
+     * and execution of a second statement, after the SET LOCAL.
      */
-    private static long median(DataSource dataSource, boolean preparation) throws Exception {
+    private static long[] measure(DataSource first, DataSource second, boolean preparation) throws Exception {
         int warmup = 20;
         int iterations = 200;
-        long[] nanos = new long[iterations];
+        long[][] nanos = new long[2][iterations];
         CompletableFuture<Void> done = new CompletableFuture<>();
         TenantContext.runWithTenant("a", () -> {
-            try (Connection connection = dataSource.getConnection()) {
-                connection.setAutoCommit(false);
+            try (Connection one = first.getConnection(); Connection two = second == first ? null
+                    : second.getConnection()) {
+                Connection[] connections = {one, two == null ? one : two};
+                for (Connection connection : connections) {
+                    connection.setAutoCommit(false);
+                }
                 for (int i = 0; i < warmup + iterations; i++) {
-                    long start = System.nanoTime();
-                    try (PreparedStatement statement = connection.prepareStatement("SELECT 1")) {
-                        long prepared = System.nanoTime();
-                        statement.execute();
-                        long end = System.nanoTime();
+                    for (int side = 0; side < 2; side++) {
+                        long nano = once(connections[side], preparation);
                         if (i >= warmup) {
-                            nanos[i - warmup] = preparation ? prepared - start : end - prepared;
+                            nanos[side][i - warmup] = nano;
                         }
                     }
-                    connection.commit();
                 }
                 done.complete(null);
             } catch (Exception e) {
@@ -326,8 +342,27 @@ class JdbcObservationIT {
             }
         });
         done.get();
-        Arrays.sort(nanos);
-        return nanos[iterations / 2];
+        Arrays.sort(nanos[0]);
+        Arrays.sort(nanos[1]);
+        return new long[] {nanos[0][iterations / 2], nanos[1][iterations / 2]};
+    }
+
+    private static long once(Connection connection, boolean preparation) throws Exception {
+        long start = System.nanoTime();
+        PreparedStatement first = connection.prepareStatement("SELECT 1");
+        long result = System.nanoTime() - start;
+        try (first) {
+            first.execute();
+        }
+        if (!preparation) {
+            long second = System.nanoTime();
+            try (PreparedStatement statement = connection.prepareStatement("SELECT 1")) {
+                statement.execute();
+            }
+            result = System.nanoTime() - second;
+        }
+        connection.commit();
+        return result;
     }
 
     private static void inTenant(AssertableApplicationContext context, String tenant, JdbcWork work) {
