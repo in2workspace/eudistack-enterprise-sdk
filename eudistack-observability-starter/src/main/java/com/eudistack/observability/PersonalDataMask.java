@@ -50,16 +50,29 @@ public final class PersonalDataMask {
 
     /*
      * Key, then an optional closing quote (also escaped, \"), then ':' or '=' (also URL-encoded, %3A or %3D), then the
-     * value: quoted with escapes inside, quoted with escaped quotes (JSON inside a message), or unquoted up to the end
-     * of the line or a delimiter of a structure (& , } ]). An unquoted value takes spaces and ';' with it, up to the
-     * next "key=" or "key:" (NEXT_KEY): it is safer to mask the rest of the line than to leave the tail of a password.
+     * value (group 2):
+     * - quoted with escaped quotes (JSON inside a message), quoted with any number of escapes inside, or single-quoted;
+     *   a quote that is not closed runs to the end of the text, which is what a cut or a broken line leaves;
+     * - the opening '[' or '{' of a structure, masked up to its closing bracket (structureEnd);
+     * - the first character of an unquoted value, which runs up to the end of the line, a delimiter (& , } ]) or the
+     *   next "key=" or "key:" (unquotedEnd): it takes spaces and ';' with it, as it is safer to mask the rest of the
+     *   line than to leave the tail of a password.
+     * The ends of the last two are found by walking the text once, not by the pattern, so a line of many keys costs
+     * its length and not its length times the number of keys (review EUD-379 W1).
      */
     private static final Pattern SECRET_BY_KEY = Pattern.compile("(?i)(\\b" + SECRET_KEY
             + "\\b(?:\\\\?[\"'])?\\s{0,8}(?:[:=]|%3[ad])\\s{0,8})"
-            + "(\\\\\"[^\"\\\\]*+\\\\\"|\"[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+){0,32}\"|'[^'\\\\]*+(?:\\\\.[^'\\\\]*+){0,32}'"
-            + "|[^\\s\"'&,}\\]][^\\r\\n\"'&,}\\]]*+)");
+            + "(\\\\\"(?:[^\"\\\\]++|\\\\(?!\")[\\s\\S]?)*+(?:\\\\\"|\\z)"
+            + "|\"[^\"\\\\]*+(?:\\\\[\\s\\S]?[^\"\\\\]*+)*+(?:\"|\\z)"
+            + "|'[^'\\\\]*+(?:\\\\[\\s\\S]?[^'\\\\]*+)*+(?:'|\\z)"
+            + "|[\\[{]"
+            + "|[^\\s\"'&,}\\]])");
 
-    private static final Pattern NEXT_KEY = Pattern.compile("(?<=\\s)[\\w.-]{1,64}\\s{0,8}[:=]");
+    /* A key that ends an unquoted value; tried only right after a white space. */
+    private static final Pattern NEXT_KEY = Pattern.compile("[\\w.-]{1,64}\\s{0,8}[:=]");
+
+    /* The longest text NEXT_KEY can match. */
+    private static final int NEXT_KEY_SPAN = 64 + 8 + 1;
 
     /* Local part of at most 64 characters, at most 10 labels of at most 63 characters: RFC 5321 limits. */
     private static final Pattern EMAIL = Pattern.compile(
@@ -125,6 +138,7 @@ public final class PersonalDataMask {
 
     private static String maskSecretsByKey(String text) {
         Matcher match = SECRET_BY_KEY.matcher(text);
+        Matcher nextKey = NEXT_KEY.matcher(text);
         StringBuilder result = null;
         int copied = 0;
         int from = 0;
@@ -133,21 +147,22 @@ public final class PersonalDataMask {
                 result = new StringBuilder(text.length());
             }
             String value = match.group(2);
+            int valueStart = match.start(2);
             int valueEnd = match.end(2);
             String masked;
             if (value.startsWith("\\\"")) {
-                masked = "\\\"" + MASK + "\\\"";
+                masked = value.length() > 3 && value.endsWith("\\\"") ? "\\\"" + MASK + "\\\"" : "\\\"" + MASK;
             } else if (value.charAt(0) == '"' || value.charAt(0) == '\'') {
-                masked = value.charAt(0) + MASK + value.charAt(0);
+                char quote = value.charAt(0);
+                boolean closed = value.length() > 1 && value.charAt(value.length() - 1) == quote
+                        && !escaped(value, value.length() - 1);
+                masked = closed ? quote + MASK + quote : quote + MASK;
+            } else if (value.charAt(0) == '[' || value.charAt(0) == '{') {
+                masked = MASK;
+                valueEnd = structureEnd(text, valueStart);
             } else {
                 masked = MASK;
-                Matcher nextKey = NEXT_KEY.matcher(text).region(match.start(2), match.end(2));
-                if (nextKey.find()) {
-                    valueEnd = nextKey.start();
-                    while (valueEnd > match.start(2) && Character.isWhitespace(text.charAt(valueEnd - 1))) {
-                        valueEnd--;
-                    }
-                }
+                valueEnd = unquotedEnd(text, valueStart, nextKey);
             }
             result.append(text, copied, match.start()).append(match.group(1)).append(masked);
             copied = valueEnd;
@@ -157,6 +172,61 @@ public final class PersonalDataMask {
             return text;
         }
         return result.append(text, copied, text.length()).toString();
+    }
+
+    /* Whether the character at index is escaped by an odd number of backslashes before it. */
+    private static boolean escaped(String value, int index) {
+        int backslashes = 0;
+        for (int i = index - 1; i > 0 && value.charAt(i) == '\\'; i--) {
+            backslashes++;
+        }
+        return backslashes % 2 == 1;
+    }
+
+    /*
+     * The end of a value that opens with '[' or '{': its closing bracket, counted outside double-quoted strings, or
+     * the end of the text. Not the end of the line: a pretty-printed structure spans several.
+     */
+    private static int structureEnd(String text, int start) {
+        int depth = 0;
+        boolean inString = false;
+        for (int i = start; i < text.length(); i++) {
+            char character = text.charAt(i);
+            if (inString) {
+                if (character == '\\') {
+                    i++;
+                } else if (character == '"') {
+                    inString = false;
+                }
+            } else if (character == '"') {
+                inString = true;
+            } else if (character == '[' || character == '{') {
+                depth++;
+            } else if ((character == ']' || character == '}') && --depth == 0) {
+                return i + 1;
+            }
+        }
+        return text.length();
+    }
+
+    /* The end of an unquoted value: the end of the line, a delimiter, or the white space before the next key. */
+    private static int unquotedEnd(String text, int start, Matcher nextKey) {
+        int end = start + 1;
+        while (end < text.length()) {
+            char character = text.charAt(end);
+            if ("\r\n\"'&,}]".indexOf(character) >= 0) {
+                break;
+            }
+            if (Character.isWhitespace(character) && end + 1 < text.length()
+                    && nextKey.region(end + 1, Math.min(text.length(), end + 1 + NEXT_KEY_SPAN)).lookingAt()) {
+                break;
+            }
+            end++;
+        }
+        while (end > start + 1 && Character.isWhitespace(text.charAt(end - 1))) {
+            end--;
+        }
+        return end;
     }
 
     private static String replace(Pattern pattern, String text, Function<Matcher, String> replacement) {

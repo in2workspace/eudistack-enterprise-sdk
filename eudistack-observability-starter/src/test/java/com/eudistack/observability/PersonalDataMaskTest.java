@@ -121,11 +121,18 @@ class PersonalDataMaskTest {
                 Arguments.of("endless JWT", "eyJ" + ".a".repeat(size / 2)),
                 Arguments.of("digits", "1".repeat(size)),
                 Arguments.of("scheme followed by spaces", "Bearer" + " ".repeat(size)),
-                // Review round 2, B7: a JWT start at every eyJ of one run.
+                // Review round 2: B7 (a JWT start at every eyJ of one run), W1 (many keys with unquoted values), W3.
                 Arguments.of("JWT starts in one run", "eyJ-".repeat(16_384)),
                 Arguments.of("JWT starts in one run, under the cut", "eyJ-".repeat(16_000)),
                 Arguments.of("JWT starts after a hyphen", "-eyJa".repeat(size / 5)),
-                Arguments.of("schemes one after another", "Bearer ".repeat(size / 7)));
+                Arguments.of("schemes one after another", "Bearer ".repeat(size / 7)),
+                Arguments.of("unquoted values and keys", "password=a b=".repeat(size / 13)),
+                Arguments.of("unquoted values and short keys", "token=1 x=".repeat(size / 10)),
+                Arguments.of("unclosed structures", "password=[".repeat(size / 10)),
+                Arguments.of("unclosed quotes", "password=\"".repeat(size / 10)),
+                Arguments.of("unclosed escaped quotes", "password=\\\"".repeat(size / 11)),
+                Arguments.of("secret keys in one run", "pwd-".repeat(size / 4)),
+                Arguments.of("NIE starts in one run", "X-1234567-".repeat(size / 10)));
     }
 
     @ParameterizedTest(name = "[{index}] {0}")
@@ -160,6 +167,45 @@ class PersonalDataMaskTest {
     void apply_jwtAfterADelimiter_isMasked(String text) {
         // Act & Assert
         assertThat(PersonalDataMask.apply(text)).doesNotContain("eyJ").contains(PersonalDataMask.MASK);
+    }
+
+    // W3: values by key that ended early or were left half masked.
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
+        "password=\"abc                                 | password=\"***",
+        "{\"password\":[\"s3cr3t\",\"two\"]} after         | {\"password\":***} after",
+        "password={\"v\":\"s3cr3t\"} after=1               | password=*** after=1",
+        "password=[a, b] next                          | password=*** next",
+        "{\"secret\":{\"a\":{\"b\":1},\"c\":\"s3\"},\"u\":1}   | {\"secret\":***,\"u\":1}",
+        "{\\\"password\\\":\\\"ab\\\\c\\\"} tail         | {\\\"password\\\":\\\"***\\\"} tail",
+    })
+    void apply_keyedValueThatEndsLateOrNever_isMaskedWhole(String text, String expected) {
+        // Act & Assert
+        assertThat(PersonalDataMask.apply(text.strip())).isEqualTo(expected.strip());
+    }
+
+    @Test
+    void apply_quotedValueWithManyEscapes_isMaskedWhole() {
+        // Arrange: a serialized token with more escapes than the old bound of 32, and then a field.
+        String text = "{\"password\":\"" + "\\/".repeat(40) + "s3cr3t\"} user=1";
+
+        // Act & Assert
+        assertThat(PersonalDataMask.apply(text)).isEqualTo("{\"password\":\"***\"} user=1");
+    }
+
+    @Test
+    void apply_quotedValueOfEscapesOverTheStack_isMaskedWithoutLosingTheRest() throws Exception {
+        // Arrange: 32 000 escapes on the stack of a request thread; the text after the value is kept.
+        String text = "password=\"" + "\\a".repeat(32_000) + "\" user=1";
+        AtomicReference<Object> result = new AtomicReference<>();
+        Thread thread = new Thread(null, () -> result.set(PersonalDataMask.apply(text)), "mask", 1024 * 1024);
+
+        // Act
+        thread.start();
+        thread.join(2_000);
+
+        // Assert
+        assertThat(result.get()).isEqualTo("password=\"***\" user=1");
     }
 
     @Test
