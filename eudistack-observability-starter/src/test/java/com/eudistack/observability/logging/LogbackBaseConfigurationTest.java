@@ -3,6 +3,8 @@ package com.eudistack.observability.logging;
 import static net.logstash.logback.argument.StructuredArguments.kv;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 
@@ -54,6 +56,11 @@ class LogbackBaseConfigurationTest {
     private static final int BUFFER_LIMIT = 1000;
 
     private static final List<String> NUMBERS = List.of("482913", "7391", "280012345", "99887766");
+
+    // W2 of the review: a list, a map, a byte[] and a boolean under a secret key.
+    private static final byte[] SECRET_BYTES = "s3cr3tD".getBytes(StandardCharsets.UTF_8);
+    private static final List<String> STRUCTURED = List.of("s3cr3tA", "s3cr3tB", "s3cr3tC", "s3cr3tD",
+            Base64.getEncoder().encodeToString(SECRET_BYTES));
 
     private static final Logger LOG = LoggerFactory.getLogger("com.eudistack.test");
 
@@ -170,6 +177,53 @@ class LogbackBaseConfigurationTest {
         LogRecordData record = exported.getFinishedLogRecordItems().getLast();
         String everything = record.getBodyValue().asString() + record.getAttributes();
         NUMBERS.forEach(value -> assertThat(everything).doesNotContain(value));
+    }
+
+    // AC-06, NFR-3: a secret key masks the whole value, whatever its type, in the three outputs.
+    @Test
+    void textLine_structuredValuesUnderASecretKey_areMaskedWhole(CapturedOutput output) {
+        // Arrange
+        initialize("local");
+
+        // Act
+        logStructured();
+
+        // Assert
+        STRUCTURED.forEach(value -> assertThat(output.getOut()).doesNotContain(value));
+    }
+
+    @Test
+    void jsonLine_structuredValuesUnderASecretKey_areMaskedWhole(CapturedOutput output) throws Exception {
+        // Arrange
+        initialize("stg");
+
+        // Act
+        logStructured();
+
+        // Assert
+        String line = lastLine(output.getOut());
+        JsonNode json = new ObjectMapper().readTree(line);
+        assertThat(json.get("password").asText()).isEqualTo("***");
+        assertThat(json.get("client_secret").asText()).isEqualTo("***");
+        assertThat(json.get("secret").asText()).isEqualTo("***");
+        assertThat(json.get("api_key").asText()).isEqualTo("***");
+        assertThat(json.get("names").isArray()).isTrue();
+        STRUCTURED.forEach(value -> assertThat(line).doesNotContain(value));
+    }
+
+    @Test
+    void otlpRecord_structuredValuesUnderASecretKey_areMaskedWhole() {
+        // Arrange
+        initialize("stg");
+        install();
+
+        // Act
+        logStructured();
+
+        // Assert
+        LogRecordData record = exported.getFinishedLogRecordItems().getLast();
+        String everything = record.getBodyValue().asString() + record.getAttributes();
+        STRUCTURED.forEach(value -> assertThat(everything).doesNotContain(value));
     }
 
     @Test
@@ -362,6 +416,12 @@ class LogbackBaseConfigurationTest {
     private static void logNumbers() {
         LOG.atInfo().addKeyValue("password", 99887766).addKeyValue("attempts", 3)
                 .log("codes {} {} {}", kv("otp", 482913), kv("pin", 7391), kv("colegiado", 280012345L));
+    }
+
+    private static void logStructured() {
+        LOG.atInfo().addKeyValue("password", List.of("s3cr3tA", "s3cr3tB"))
+                .addKeyValue("client_secret", Map.of("value", "s3cr3tC"))
+                .log("values {} {} {}", kv("secret", SECRET_BYTES), kv("api_key", true), kv("names", List.of("ana")));
     }
 
     private void initialize(String profile) {

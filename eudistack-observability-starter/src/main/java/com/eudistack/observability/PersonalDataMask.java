@@ -152,10 +152,15 @@ public final class PersonalDataMask {
         if (value == null) {
             return null;
         }
-        if (key != null && SECRET_KEY_NAME.matcher(key).matches()) {
+        if (isSecretKey(key)) {
             return MASK;
         }
         return apply(value);
+    }
+
+    /** Whether a key names a secret, whose whole value is masked whatever it holds. */
+    public static boolean isSecretKey(String key) {
+        return key != null && SECRET_KEY_NAME.matcher(key).matches();
     }
 
     /** Sets the extra patterns; already compiled and validated by {@link MaskProperties}. */
