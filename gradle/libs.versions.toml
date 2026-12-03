@@ -14,7 +14,7 @@ opentelemetry-proto = "1.5.0-alpha"
 # raise the API above the one Boot governs (design §8).
 opentelemetry-logback-appender = "2.15.0-alpha"
 logstash-logback-encoder = "9.0"
-datasource-micrometer = "1.5.0"
+datasource-micrometer = "2.3.1"
 # The version Spring Boot 3.5.11 manages; the BOM states it for the services that do not import Boot's BOM.
 r2dbc-proxy = "1.1.6.RELEASE"
 
