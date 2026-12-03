@@ -1,0 +1,54 @@
+name: sdk-build
+# Build & Test of the SDK, called by pr.yml and main.yml: unit, architecture and Testcontainers tests,
+# checkstyle and coverage of every module, and the vulnerability scan of the locked dependencies
+# (conv-seguridad.md, SEC-29). The SDK is a library: there is no container image and no DAST.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build & Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      # Docker is available on ubuntu-latest for the Testcontainers integration tests.
+      - name: Build and test
+        run: ./gradlew check --no-daemon
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: test-reports
+          path: "*/build/reports/tests"
+          retention-days: 7
+
+      # The modules are published without their dependencies, so the scan reads the lock files, which list
+      # every resolved dependency, transitive ones included. HIGH or CRITICAL with a fix fails the build.
+      - name: Trivy vulnerability scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+          format: table
+          trivyignores: config/trivy/.trivyignore

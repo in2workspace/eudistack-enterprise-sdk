@@ -1,0 +1,12 @@
+name: main
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  application-ci:
+    uses: ./.github/workflows/sdk-build.yml
