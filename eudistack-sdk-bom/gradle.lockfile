@@ -2,4 +2,5 @@
 # Manual edits can break the build and are not advised.
 # This file is expected to be part of source control.
 # To regenerate this file, run: ./gradlew :eudistack-sdk-bom:dependencies --write-locks
-empty=classpath
+io.grpc:grpc-bom:1.75.0=classpath
+empty=
