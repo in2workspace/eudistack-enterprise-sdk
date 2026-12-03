@@ -351,13 +351,13 @@ class JdbcObservationIT {
     }
 
     /**
-     * Medians over 200 measures, after 20 of warm-up, in transactions of tenant a, of the first and the second data
+     * Medians over 200 measures, after 2000 of warm-up, in transactions of tenant a, of the first and the second data
      * source, one measure of each per iteration so that drift touches both alike. With {@code preparation}, the
      * measure is the preparation of the first statement, which runs the SET LOCAL; otherwise it is the preparation
      * and execution of a second statement, after the SET LOCAL.
      */
     private static long[] measure(DataSource first, DataSource second, boolean preparation) throws Exception {
-        int warmup = 20;
+        int warmup = 2000;
         int iterations = 200;
         long[][] nanos = new long[2][iterations];
         CompletableFuture<Void> done = new CompletableFuture<>();

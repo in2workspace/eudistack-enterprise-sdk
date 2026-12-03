@@ -317,12 +317,12 @@ class R2dbcObservationIT {
     }
 
     /**
-     * Medians over 200 measures, after 20 of warm-up, in transactions of tenant c, of the first and the second
+     * Medians over 200 measures, after 2000 of warm-up, in transactions of tenant c, of the first and the second
      * factory, one measure of each per iteration so that drift touches both alike. With {@code begin}, the measure
      * is {@code beginTransaction}, which runs the SET LOCAL; otherwise it is a statement after it.
      */
     private static long[] measure(ConnectionFactory first, ConnectionFactory second, boolean begin) {
-        int warmup = 20;
+        int warmup = 2000;
         int iterations = 200;
         long[][] nanos = new long[2][iterations];
         Connection one = Mono.from(first.create()).block(Duration.ofSeconds(10));
