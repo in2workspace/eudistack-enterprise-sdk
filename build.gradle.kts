@@ -36,4 +36,16 @@ tasks.named<org.cyclonedx.gradle.CycloneDxTask>("cyclonedxBom") {
     outputFormat.set("json")
     includeBomSerialNumber.set(false)
     includeLicenseText.set(false)
+    // The modules of this repository appear as components of the aggregated SBOM without the licence of their
+    // POM: they are Apache-2.0 (LICENSE), and the license gate needs it declared.
+    doLast {
+        val sbom = layout.buildDirectory.file("reports/sbom/sbom.json").get().asFile
+        @Suppress("UNCHECKED_CAST")
+        val json = groovy.json.JsonSlurper().parse(sbom) as MutableMap<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        (json["components"] as? List<MutableMap<String, Any?>>).orEmpty()
+            .filter { it["group"] == project.group.toString() }
+            .forEach { it["licenses"] = listOf(mapOf("license" to mapOf("id" to "Apache-2.0"))) }
+        sbom.writeText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(json)))
+    }
 }
