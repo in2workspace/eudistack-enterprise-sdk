@@ -6,7 +6,7 @@ Todos los cambios relevantes de este repositorio se anotan aquí. El formato sig
 
 ### Added
 
-- Repositorio multimódulo con Gradle Kotlin DSL, Java 25 y el BOM de Spring Boot 3.5.11: `eudistack-sdk-bom`, `eudistack-tenancy-core`, `eudistack-tenancy-web-starter` y `eudistack-tenancy-webflux-starter`, todos en la versión `0.2.0` (EUD-378). El POM publicado lleva las versiones resueltas y no importa el BOM de Spring Boot: el SDK no impone una línea de Boot al servicio.
+- Repositorio multimódulo con Gradle Kotlin DSL, Java 25 y el BOM de Spring Boot 3.5.16 (con `logback-core` 1.5.34, que corrige CVE-2026-9828 y CVE-2026-10532): `eudistack-sdk-bom`, `eudistack-tenancy-core`, `eudistack-tenancy-web-starter` y `eudistack-tenancy-webflux-starter`, todos en la versión `0.2.0` (EUD-378). El POM publicado lleva las versiones resueltas y no importa el BOM de Spring Boot: el SDK no impone una línea de Boot al servicio.
 - `eudistack-sdk-bom` (`java-platform`) restringe los módulos públicos a la versión del repositorio. No incluye `auditoria-spring-boot-starter`, que sigue en su repositorio privado con su propia versión.
 - CI de PR con `./gradlew check` y publicación en GitHub Packages al subir un tag `v<versión>`, que comprueba que el tag coincide con la versión y que el commit está en `main`.
 - `eudistack-tenancy-core`: `TenantSlug` (`^[a-z][a-z0-9_-]{0,50}$`, rol `role_tenant_<slug>`), `TenantContextKeys.TENANT = "tenantDomain"`, `TenantSessionSql` (`SET LOCAL ROLE` y `SET LOCAL search_path` con identificadores validados y entre comillas, en una sola ida y vuelta), `EudistackTenancyProperties` (`eudistack.tenancy.schema-suffix`, `fixed-tenant`, `schema-override`, `validate-registry` y `exclude-paths`), `TenantResolver` y `TenantSchemaFlywayMigrator`.
