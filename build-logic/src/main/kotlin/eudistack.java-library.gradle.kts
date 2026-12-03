@@ -20,6 +20,8 @@ java {
 dependencyManagement {
     imports {
         mavenBom("org.springframework.boot:spring-boot-dependencies:${version("spring-boot")}")
+        // Imported after Boot, so it wins: Jackson 2 with the fix of CVE-2026-89407.
+        mavenBom("com.fasterxml.jackson:jackson-bom:${version("jackson2")}")
     }
     // The published POM carries the resolved versions (versionMapping), not an import of the Boot BOM: the
     // modules do not impose a Boot line on the consuming service.
