@@ -8,13 +8,13 @@ jacoco = "0.8.14"
 # Observability (0.3.0, design-sdk-observabilidad.md §5.1): the versions the four core services already run, except
 # gRPC: 1.75.0 is the first whose shaded Netty (4.1.124) fixes CVE-2025-24970, and it is above the 1.71.0 the
 # OpenTelemetry gRPC sender asks for, so the gRPC BOM aligns every io.grpc artifact (review EUD-379 W7).
-grpc = "1.75.0"
+grpc = "1.86.0"
 opentelemetry-proto = "1.5.0-alpha"
 # Paired with the opentelemetry-api of Boot 3.5.11 (1.49.0). The instrumentation BOM is not imported: it would
 # raise the API above the one Boot governs (design §8).
 opentelemetry-logback-appender = "2.15.0-alpha"
 logstash-logback-encoder = "9.0"
-datasource-micrometer = "1.5.0"
+datasource-micrometer = "1.5.1"
 # The version Spring Boot 3.5.11 manages; the BOM states it for the services that do not import Boot's BOM.
 r2dbc-proxy = "1.1.6.RELEASE"
 
