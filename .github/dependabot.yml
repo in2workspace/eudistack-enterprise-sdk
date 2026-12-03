@@ -1,0 +1,23 @@
+version: 2
+updates:
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    ignore:
+      # The SDK is built on the Spring Boot line of its consumers (3.5.x). A major upgrade is a decision taken
+      # together with them, not a dependency update.
+      - dependency-name: "org.springframework.boot:*"
+        update-types: ["version-update:semver-major"]
+      # datasource-micrometer 2.x is built on Spring Boot 4; the 1.x line follows Boot 3.5.
+      - dependency-name: "net.ttddyy.observation:*"
+        update-types: ["version-update:semver-major"]
+      # The logback appender must match the OpenTelemetry API that Spring Boot manages (1.49 on Boot 3.5,
+      # appender 2.15.0-alpha): a newer one pulls instrumentation-api and api-incubator ahead of it.
+      # It moves with Spring Boot, not on its own.
+      - dependency-name: "io.opentelemetry.instrumentation:opentelemetry-logback-appender-1.0"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

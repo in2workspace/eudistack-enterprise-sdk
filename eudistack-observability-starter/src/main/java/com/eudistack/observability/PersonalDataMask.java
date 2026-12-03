@@ -1,0 +1,276 @@
+package com.eudistack.observability;
+
+import java.util.List;
+import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * The one mask of personal data and secrets of the platform (design AD-5, ac.md AC-06). It runs on the text line, on
+ * every string value of the JSON line and on the OTLP log record. The base patterns always apply and cannot be turned
+ * off; the patterns of {@code eudistack.observability.mask.extra-patterns} apply after them.
+ *
+ * <p>Base patterns: JWT; the credential after {@code Bearer}, {@code Basic} or {@code DPoP} (the scheme word is
+ * kept); e-mail addresses, also with {@code %40}; the value of a password, secret, token, API key, OTP, PIN or
+ * {@code tx_code} given by its key ({@code key=value}, {@code key: value}, {@code "key":"value"}; the key is kept);
+ * NIE; DNI; and a 9-digit number (the number of a colegiado). A masked value becomes {@value #MASK}, with no prefix
+ * of the original left.
+ *
+ * <p>The cost is bounded (design §7, SEC-27): every quantifier that can repeat over attacker text has an upper bound
+ * or is possessive, which {@code java.util.regex} matches without recursion and without going back; a pattern that
+ * can start inside a run of characters starts only at the beginning of the run, so the run is read once. A text
+ * longer than {@value #MAX_LENGTH} characters is cut before it is masked, and the cut is said in the text. The cut
+ * never splits a word: it goes back to the start of the word it falls in, so no prefix of a JWT, an e-mail or a DNI
+ * is left. If a pattern still overflows the stack, the whole text becomes {@value #MASK}: the original never goes
+ * out.
+ */
+public final class PersonalDataMask {
+
+    /** What replaces a masked value. */
+    public static final String MASK = "***";
+
+    /** Characters masked; the rest of a longer text is cut and replaced by {@link #CUT}. */
+    public static final int MAX_LENGTH = 65_536;
+
+    /** What ends a text cut at {@link #MAX_LENGTH}. */
+    public static final String CUT = "...[cut]";
+
+    /** The names of a key whose value is a secret: alone, or at the end of a longer key of at most 48 characters. */
+    private static final String SECRET_KEY =
+            "[\\w.-]{0,48}?(?:password|passwd|pwd|secret|token|api[_-]?key|otp(?:[_-]?code)?|pin(?:[_-]?code)?|tx_code)";
+
+    private static final Pattern SECRET_KEY_NAME = Pattern.compile("(?i)" + SECRET_KEY);
+
+    private static final Pattern AUTHORIZATION_SCHEME =
+            Pattern.compile("(?i)\\b(Bearer|Basic|DPoP)(\\s++)[A-Za-z0-9._~+/=-]++");
+
+    /*
+     * Not \b: '-' is not a word character, so "eyJ-eyJ-..." would start a match at every eyJ and read the rest of the
+     * run each time (review EUD-379 B7). The look-behind starts it once per base64url run.
+     */
+    private static final Pattern JWT =
+            Pattern.compile("(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]*+(?:\\.[A-Za-z0-9_-]*+){1,4}");
+
+    /*
+     * Key, then an optional closing quote (also escaped, \"), then ':' or '=' (also URL-encoded, %3A or %3D), then the
+     * value (group 2):
+     * - quoted with escaped quotes (JSON inside a message), quoted with any number of escapes inside, or single-quoted;
+     *   a quote that is not closed runs to the end of the text, which is what a cut or a broken line leaves;
+     * - the opening '[' or '{' of a structure, masked up to its closing bracket (structureEnd);
+     * - the first character of an unquoted value, which runs up to the end of the line, a delimiter (& , } ]) or the
+     *   next "key=" or "key:" (unquotedEnd): it takes spaces and ';' with it, as it is safer to mask the rest of the
+     *   line than to leave the tail of a password.
+     * The ends of the last two are found by walking the text once, not by the pattern, so a line of many keys costs
+     * its length and not its length times the number of keys (review EUD-379 W1).
+     */
+    private static final Pattern SECRET_BY_KEY = Pattern.compile("(?i)(\\b" + SECRET_KEY
+            + "\\b(?:\\\\?[\"'])?\\s{0,8}(?:[:=]|%3[ad])\\s{0,8})"
+            + "(\\\\\"(?:[^\"\\\\]++|\\\\(?!\")[\\s\\S]?)*+(?:\\\\\"|\\z)"
+            + "|\"[^\"\\\\]*+(?:\\\\[\\s\\S]?[^\"\\\\]*+)*+(?:\"|\\z)"
+            + "|'[^'\\\\]*+(?:\\\\[\\s\\S]?[^'\\\\]*+)*+(?:'|\\z)"
+            + "|[\\[{]"
+            + "|[^\\s\"'&,}\\]])");
+
+    /* A key that ends an unquoted value; tried only right after a white space. */
+    private static final Pattern NEXT_KEY = Pattern.compile("[\\w.-]{1,64}\\s{0,8}[:=]");
+
+    /* The longest text NEXT_KEY can match. */
+    private static final int NEXT_KEY_SPAN = 64 + 8 + 1;
+
+    /* The characters of a word the cut does not split: those of a JWT, a credential, an e-mail and a DNI or NIE. */
+    private static final String WORD_SYMBOLS = "._%+@~/=-";
+
+    /* Local part of at most 64 characters, at most 10 labels of at most 63 characters: RFC 5321 limits. */
+    private static final Pattern EMAIL = Pattern.compile(
+            "(?i)[a-z0-9._%+-]{1,64}(?:@|%40)[a-z0-9-]{1,63}(?:\\.[a-z0-9-]{1,63}){0,9}\\.[a-z]{2,63}");
+
+    private static final Pattern NIE = Pattern.compile("(?i)\\b[XYZ]-?\\d{7}-?[A-HJ-NP-TV-Z]\\b");
+
+    private static final Pattern DNI = Pattern.compile("(?i)\\b\\d{8}-?[A-HJ-NP-TV-Z]\\b");
+
+    private static final Pattern COLEGIADO = Pattern.compile("\\b\\d{9}\\b");
+
+    private static volatile List<Pattern> extraPatterns = List.of();
+
+    private PersonalDataMask() {
+    }
+
+    /** Masks the base patterns and then the extra ones; {@code null} stays {@code null}. */
+    public static String apply(String text) {
+        if (text == null || text.isEmpty()) {
+            return text;
+        }
+        boolean cut = text.length() > MAX_LENGTH;
+        String bounded = cut ? text.substring(0, cutPoint(text)) : text;
+        try {
+            String masked = mask(bounded);
+            return cut ? masked + CUT : masked;
+        } catch (StackOverflowError e) {
+            // A pattern recursed too deep (an extra pattern of the service): nothing of the original goes out.
+            return MASK;
+        }
+    }
+
+    /*
+     * Masking after the cut would leave the prefix of a value that the cut splits (review EUD-379 W3). The cut goes
+     * back to the start of the word it falls in; a value by key that it splits is masked to the end of the text.
+     */
+    private static int cutPoint(String text) {
+        int cut = MAX_LENGTH;
+        while (cut > 0 && isWordCharacter(text.charAt(cut - 1)) && isWordCharacter(text.charAt(cut))) {
+            cut--;
+        }
+        if (cut > 0 && Character.isHighSurrogate(text.charAt(cut - 1))) {
+            cut--;
+        }
+        return cut;
+    }
+
+    private static boolean isWordCharacter(char character) {
+        return Character.isLetterOrDigit(character) || WORD_SYMBOLS.indexOf(character) >= 0;
+    }
+
+    private static String mask(String text) {
+        String masked = replace(AUTHORIZATION_SCHEME, text, match -> match.group(1) + match.group(2) + MASK);
+        masked = replace(JWT, masked, match -> MASK);
+        masked = maskSecretsByKey(masked);
+        masked = replace(EMAIL, masked, match -> MASK);
+        masked = replace(NIE, masked, match -> MASK);
+        masked = replace(DNI, masked, match -> MASK);
+        masked = replace(COLEGIADO, masked, match -> MASK);
+        for (Pattern extra : extraPatterns) {
+            masked = replace(extra, masked, match -> MASK);
+        }
+        return masked;
+    }
+
+    /**
+     * Masks a value that comes with its own key, such as an MDC entry or a JSON field: the whole value when the key
+     * names a secret, otherwise the value as text.
+     */
+    public static String apply(String key, String value) {
+        if (value == null) {
+            return null;
+        }
+        if (isSecretKey(key)) {
+            return MASK;
+        }
+        return apply(value);
+    }
+
+    /** Whether a key names a secret, whose whole value is masked whatever it holds. */
+    public static boolean isSecretKey(String key) {
+        return key != null && SECRET_KEY_NAME.matcher(key).matches();
+    }
+
+    /** Sets the extra patterns; already compiled and validated by {@link MaskProperties}. */
+    static void extraPatterns(List<Pattern> patterns) {
+        extraPatterns = List.copyOf(patterns);
+    }
+
+    private static String maskSecretsByKey(String text) {
+        Matcher match = SECRET_BY_KEY.matcher(text);
+        Matcher nextKey = NEXT_KEY.matcher(text);
+        StringBuilder result = null;
+        int copied = 0;
+        int from = 0;
+        while (from < text.length() && match.find(from)) {
+            if (result == null) {
+                result = new StringBuilder(text.length());
+            }
+            String value = match.group(2);
+            int valueStart = match.start(2);
+            int valueEnd = match.end(2);
+            String masked;
+            if (value.startsWith("\\\"")) {
+                masked = value.length() > 3 && value.endsWith("\\\"") ? "\\\"" + MASK + "\\\"" : "\\\"" + MASK;
+            } else if (value.charAt(0) == '"' || value.charAt(0) == '\'') {
+                char quote = value.charAt(0);
+                boolean closed = value.length() > 1 && value.charAt(value.length() - 1) == quote
+                        && !escaped(value, value.length() - 1);
+                masked = closed ? quote + MASK + quote : quote + MASK;
+            } else if (value.charAt(0) == '[' || value.charAt(0) == '{') {
+                masked = MASK;
+                valueEnd = structureEnd(text, valueStart);
+            } else {
+                masked = MASK;
+                valueEnd = unquotedEnd(text, valueStart, nextKey);
+            }
+            result.append(text, copied, match.start()).append(match.group(1)).append(masked);
+            copied = valueEnd;
+            from = valueEnd;
+        }
+        if (result == null) {
+            return text;
+        }
+        return result.append(text, copied, text.length()).toString();
+    }
+
+    /* Whether the character at index is escaped by an odd number of backslashes before it. */
+    private static boolean escaped(String value, int index) {
+        int backslashes = 0;
+        for (int i = index - 1; i > 0 && value.charAt(i) == '\\'; i--) {
+            backslashes++;
+        }
+        return backslashes % 2 == 1;
+    }
+
+    /*
+     * The end of a value that opens with '[' or '{': its closing bracket, counted outside double-quoted strings, or
+     * the end of the text. Not the end of the line: a pretty-printed structure spans several.
+     */
+    private static int structureEnd(String text, int start) {
+        int depth = 0;
+        boolean inString = false;
+        for (int i = start; i < text.length(); i++) {
+            char character = text.charAt(i);
+            if (inString) {
+                if (character == '\\') {
+                    i++;
+                } else if (character == '"') {
+                    inString = false;
+                }
+            } else if (character == '"') {
+                inString = true;
+            } else if (character == '[' || character == '{') {
+                depth++;
+            } else if ((character == ']' || character == '}') && --depth == 0) {
+                return i + 1;
+            }
+        }
+        return text.length();
+    }
+
+    /* The end of an unquoted value: the end of the line, a delimiter, or the white space before the next key. */
+    private static int unquotedEnd(String text, int start, Matcher nextKey) {
+        int end = start + 1;
+        while (end < text.length()) {
+            char character = text.charAt(end);
+            if ("\r\n\"'&,}]".indexOf(character) >= 0) {
+                break;
+            }
+            if (Character.isWhitespace(character) && end + 1 < text.length()
+                    && nextKey.region(end + 1, Math.min(text.length(), end + 1 + NEXT_KEY_SPAN)).lookingAt()) {
+                break;
+            }
+            end++;
+        }
+        while (end > start + 1 && Character.isWhitespace(text.charAt(end - 1))) {
+            end--;
+        }
+        return end;
+    }
+
+    private static String replace(Pattern pattern, String text, Function<Matcher, String> replacement) {
+        Matcher matcher = pattern.matcher(text);
+        if (!matcher.find()) {
+            return text;
+        }
+        StringBuilder result = new StringBuilder(text.length());
+        do {
+            matcher.appendReplacement(result, Matcher.quoteReplacement(replacement.apply(matcher)));
+        } while (matcher.find());
+        matcher.appendTail(result);
+        return result.toString();
+    }
+}
