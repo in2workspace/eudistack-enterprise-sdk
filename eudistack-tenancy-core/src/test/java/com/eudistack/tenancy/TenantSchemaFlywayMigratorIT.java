@@ -169,30 +169,26 @@ class TenantSchemaFlywayMigratorIT {
         assertThat(isMember("role_tenant_e")).isFalse();
     }
 
-    // EC-16
+    // EC-16: the outbox and its privileges belong to the audit work order, not to the SDK (design 1.7, AD-5)
     @Test
-    void run_auditOutboxExists_grantsTheTenantRoleOnlyInsertOnIt() throws Exception {
+    void run_auditOutboxExists_grantsTheTenantRoleNothingOnIt() throws Exception {
         // Arrange
         TenancyPostgres.tenantRole("a", true);
         TenancyPostgres.registry(Map.of("a", "active"));
         TenancyPostgres.auditOutbox(true);
-        TenantSchemaFlywayMigrator migrator = migrator(multiTenant());
+        String before = outboxAcl();
 
         // Act
-        migrator.run(new DefaultApplicationArguments());
-        String afterFirst = outboxAcl();
-        migrator.run(new DefaultApplicationArguments());
+        migrator(multiTenant()).run(new DefaultApplicationArguments());
 
         // Assert
-        assertThat(outboxAcl()).isEqualTo(afterFirst).contains("role_tenant_a=a/eudistack_flyway_user");
+        assertThat(outboxAcl()).isEqualTo(before).doesNotContain("role_tenant_a");
         try (Connection connection = TenancyPostgres.appConnection()) {
             connection.setAutoCommit(false);
             try (Statement statement = connection.createStatement()) {
                 statement.execute(TenantSessionSql.forTenant("a", "a_mig"));
-                assertThat(statement.executeUpdate("INSERT INTO public.audit_outbox (id, event_id, payload)"
+                assertThatThrownBy(() -> statement.executeUpdate("INSERT INTO public.audit_outbox (id, event_id, payload)"
                         + " VALUES (gen_random_uuid(), gen_random_uuid(), '{}')"))
-                        .isEqualTo(1);
-                assertThatThrownBy(() -> statement.executeUpdate("DELETE FROM public.audit_outbox"))
                         .isInstanceOf(SQLException.class)
                         .satisfies(e -> assertThat(((SQLException) e).getSQLState()).isEqualTo("42501"));
             }

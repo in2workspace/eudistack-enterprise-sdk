@@ -38,9 +38,6 @@ public class TenantSchemaFlywayMigrator implements ApplicationRunner, Ordered {
             "SELECT schema_name FROM public.tenant_registry WHERE status = 'active' ORDER BY schema_name";
     private static final String UNDEFINED_TABLE = "42P01";
 
-    /** The audit outbox, shared by every tenant: the tenant role may only insert into it. */
-    static final String AUDIT_OUTBOX = "public.audit_outbox";
-
     private final FlywayProperties flywayProperties;
     private final EudistackTenancyProperties tenancy;
 
@@ -82,9 +79,9 @@ public class TenantSchemaFlywayMigrator implements ApplicationRunner, Ordered {
     /**
      * Grants {@code role_tenant_<slug>} usage of the schema, DML on its tables and sequences, and the same on the
      * objects that {@value TenantSessionSql#FLYWAY_USER} creates later in it, except the Flyway history table: the
-     * tenant role must not be able to rewrite which migrations ran. If {@code public.audit_outbox} exists, the role
-     * also gets {@code INSERT} on it, and nothing else: the outbox is shared by every tenant, and the dispatcher
-     * that reads and deletes it runs as the pool user. Every statement can run again with the same result.
+     * tenant role must not be able to rewrite which migrations ran. Every statement can run again with the same
+     * result. Nothing is granted on {@code public.audit_outbox}: the outbox and its privileges belong to the audit
+     * work order, not to this SDK (design-sdk-multimodulo.md, AD-5).
      *
      * <p>The role, its grant to the pool user and its {@code USAGE} on {@code public} come from the tenant
      * onboarding, not from here: the Flyway user does not own {@code public} nor has a grant option on it.
@@ -117,18 +114,6 @@ public class TenantSchemaFlywayMigrator implements ApplicationRunner, Ordered {
             for (String grant : grants) {
                 statement.execute(grant);
             }
-            if (auditOutboxExists(connection)) {
-                statement.execute("GRANT INSERT ON " + AUDIT_OUTBOX + " TO " + quotedRole);
-            }
-        }
-    }
-
-    /** Whether the audit outbox of the private audit starter exists; a service without audit (CGCOM) has none. */
-    private static boolean auditOutboxExists(Connection connection) throws SQLException {
-        try (Statement statement = connection.createStatement();
-             ResultSet result = statement.executeQuery("SELECT to_regclass('" + AUDIT_OUTBOX + "') IS NOT NULL")) {
-            result.next();
-            return result.getBoolean(1);
         }
     }
 
