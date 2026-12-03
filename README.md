@@ -14,24 +14,29 @@ Un servicio usa uno solo de los dos starters, y el starter trae el módulo de ob
 
 ## Consumo
 
-GitHub Packages pide autenticación también para leer.
+El SDK se publica en GitHub Packages. El repositorio es público, pero GitHub Packages pide autenticación también para leer: vale cualquier token de GitHub con `read:packages`, sin permisos sobre este repositorio. Se declara igual que el starter de auditoría (`eudistack-platform-audit-starter`) en issuer, verifier y wallet-ebw:
 
-```kotlin
+```groovy
 repositories {
+    mavenCentral()
     maven {
-        url = uri("https://maven.pkg.github.com/in2workspace/eudistack-enterprise-sdk")
+        name = 'EudistackSdk'
+        url = uri('https://maven.pkg.github.com/in2workspace/eudistack-enterprise-sdk')
         credentials {
-            username = System.getenv("GITHUB_ACTOR")
-            password = System.getenv("GITHUB_TOKEN")
+            username = System.getenv('GITHUB_ACTOR') ?: findProperty('gpr.user')
+            password = System.getenv('GITHUB_TOKEN') ?: findProperty('gpr.token')
         }
     }
 }
 
 dependencies {
-    implementation(platform("com.eudistack:eudistack-sdk-bom:0.3.0"))
-    implementation("com.eudistack:eudistack-tenancy-webflux-starter")
+    implementation platform('com.eudistack:eudistack-sdk-bom:0.3.0')
+    implementation 'com.eudistack:eudistack-tenancy-webflux-starter'
 }
 ```
+
+- **CI:** el flujo compartido de `eudistack-devops-workflows` ya pasa `GITHUB_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN || github.token }}` a Gradle. El mismo `PACKAGES_READ_TOKEN` del starter de auditoría lee también el SDK.
+- **En local:** `gpr.user` y `gpr.token` en `~/.gradle/gradle.properties`, nunca en el repositorio. El token, un PAT clásico con solo `read:packages`.
 
 ## Configuración
 
