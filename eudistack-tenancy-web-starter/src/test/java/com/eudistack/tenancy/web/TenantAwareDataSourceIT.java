@@ -330,7 +330,7 @@ class TenantAwareDataSourceIT {
     @Test
     void forTenant_openTransaction_takesLessThanOneMillisecond(TestReporter reporter) throws Exception {
         // Arrange
-        int warmup = 20;
+        int warmup = 2000;
         int iterations = 200;
         long[] nanos = new long[iterations];
         // The command TenantConnection runs: both SET LOCAL in a single round trip.

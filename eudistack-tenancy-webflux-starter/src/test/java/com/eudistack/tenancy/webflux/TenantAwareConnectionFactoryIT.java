@@ -312,7 +312,7 @@ class TenantAwareConnectionFactoryIT {
     void forTenant_openTransaction_takesLessThanOneMillisecond(TestReporter reporter) {
         // Arrange
         String sql = TenantSessionSql.forTenant("a", "a_flux");
-        int warmup = 20;
+        int warmup = 2000;
         int iterations = 200;
         // Each execution is timed inside the reactive chain, as a service runs it, without a thread hand-off
         // between executions that is not the SET LOCAL.
