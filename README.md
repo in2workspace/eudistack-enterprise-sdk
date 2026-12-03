@@ -56,7 +56,7 @@ Los dos filtros aplican la misma regla (`TenantResolver`) y corren en `Ordered.H
 2. Sin slug, o con un slug mal formado: `400 application/problem+json`.
 3. Con `validate-registry=true`, un slug que no existe o no está activo: `404`. Si el registro no se puede leer: `503`.
 
-Los cuerpos de error son fijos y no repiten el valor recibido. Las rutas de `exclude-paths` no pasan por el filtro.
+Los cuerpos de error son fijos y no repiten el valor recibido. Las rutas de `exclude-paths` no pasan por el filtro. Excluir una ruta del filtro de tenant no la protege: `/prometheus` y `/actuator/**` siguen necesitando la autenticación o la restricción de red que fije la seguridad del servicio, porque el SDK no la pone.
 
 ## Desarrollo
 
