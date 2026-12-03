@@ -80,7 +80,7 @@ class TenantAwareConnectionTest {
                 .verifyComplete();
 
         verify(delegate).createStatement(
-                "SET LOCAL ROLE \"role_tenant_acme\"; SET LOCAL search_path TO \"acme_flux\", public, pg_temp");
+                "SET LOCAL ROLE \"role_tenant_acme\"; SET LOCAL search_path TO \"acme_flux\", public");
     }
 
     @Test

@@ -25,7 +25,7 @@ import reactor.core.publisher.Mono;
  *
  * <p>{@code beginTransaction} runs {@code BEGIN} and then, in one round trip, {@code SET LOCAL ROLE} and
  * {@code SET LOCAL search_path}; without tenant, {@code SET LOCAL ROLE NONE} and
- * {@code SET LOCAL search_path TO public, pg_temp}. The tenant is read when the transaction begins, not when the
+ * {@code SET LOCAL search_path TO public}. The tenant is read when the transaction begins, not when the
  * connection is taken from the pool. If the {@code SET LOCAL} fails, the transaction is rolled back, the physical
  * connection is closed so the pool discards it, the pooled connection is released and the error propagates.
  *

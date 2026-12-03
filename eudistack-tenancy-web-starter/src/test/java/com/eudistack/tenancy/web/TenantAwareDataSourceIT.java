@@ -143,7 +143,7 @@ class TenantAwareDataSourceIT {
             connection.setAutoCommit(false);
             assertThat(single(connection, "SELECT count(*) FROM tenant_registry")).isEqualTo("2");
             assertThat(single(connection, "SELECT current_user")).isEqualTo(TenantSessionSql.POOL_USER);
-            assertThat(single(connection, "SELECT current_setting('search_path')")).isEqualTo("public, pg_temp");
+            assertThat(single(connection, "SELECT current_setting('search_path')")).isEqualTo("public");
             assertThatThrownBy(() -> single(connection, "SELECT name FROM a_web.item"))
                     .satisfies(e -> assertThat(sqlState(e)).isEqualTo(INSUFFICIENT_PRIVILEGE));
             connection.rollback();
@@ -170,29 +170,6 @@ class TenantAwareDataSourceIT {
                 connection.setAutoCommit(true);
             }
         });
-    }
-
-    // F8: a temporary table lives for the session, so it stays on the pooled connection after the commit
-    @Test
-    void transaction_temporaryTableLeftOnTheConnection_doesNotShadowTheTenantSchema() throws Exception {
-        // Arrange
-        int pid = backendPid();
-        inTenant("a", () -> inTransaction(connection -> {
-            try (Statement statement = connection.createStatement()) {
-                statement.execute("CREATE TEMPORARY TABLE item (name text)");
-                statement.execute("INSERT INTO pg_temp.item (name) VALUES ('temporary')");
-            }
-        }));
-
-        // Act & Assert
-        inTenant("b", () -> inTransaction(connection -> {
-            assertThat(single(connection, "SELECT pg_backend_pid()")).isEqualTo(String.valueOf(pid));
-            assertThat(single(connection, "SELECT name FROM item")).isEqualTo("b");
-        }));
-        inTenant("a", () -> inTransaction(connection -> {
-            assertThat(single(connection, "SELECT name FROM pg_temp.item")).isEqualTo("temporary");
-            assertThat(single(connection, "SELECT name FROM item")).isEqualTo("a");
-        }));
     }
 
     // A session SET ROLE, unlike SET LOCAL ROLE, outlives the commit

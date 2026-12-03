@@ -6,11 +6,6 @@ import java.util.regex.Pattern;
  * The SQL that a transaction runs after {@code BEGIN} to act as a tenant. {@code SET LOCAL} ends with the
  * transaction, on {@code COMMIT} and on {@code ROLLBACK}, so the connection goes back to the pool as the pool user.
  * Identifiers are validated before they are quoted; nothing unvalidated is concatenated.
- *
- * <p>Every {@code search_path} ends with {@code pg_temp}. A temporary table lives for the whole session, not for the
- * transaction, so one left on a pooled connection would reach the next transaction, of any tenant. Without
- * {@code pg_temp} in the path PostgreSQL searches it first, and that table would shadow a table of the same name in
- * the tenant schema; listed last, it never does.
  */
 public final class TenantSessionSql {
 
@@ -31,26 +26,26 @@ public final class TenantSessionSql {
         return "SET LOCAL ROLE " + quote(TenantSlug.roleName(slug));
     }
 
-    /** {@code SET LOCAL search_path TO "<schema>", public, pg_temp}. */
+    /** {@code SET LOCAL search_path TO "<schema>", public}. */
     public static String setSearchPath(String schema) {
-        return "SET LOCAL search_path TO " + quote(requireSchema(schema)) + ", public, pg_temp";
+        return "SET LOCAL search_path TO " + quote(requireSchema(schema)) + ", public";
     }
 
     /**
      * Both statements of a tenant transaction in one command, so that they cost a single round trip:
-     * {@code SET LOCAL ROLE "role_tenant_<slug>"; SET LOCAL search_path TO "<schema>", public, pg_temp}.
+     * {@code SET LOCAL ROLE "role_tenant_<slug>"; SET LOCAL search_path TO "<schema>", public}.
      */
     public static String forTenant(String slug, String schema) {
         return setRole(slug) + "; " + setSearchPath(schema);
     }
 
     /**
-     * {@code SET LOCAL ROLE NONE; SET LOCAL search_path TO public, pg_temp}: a transaction without tenant acts as the
+     * {@code SET LOCAL ROLE NONE; SET LOCAL search_path TO public}: a transaction without tenant acts as the
      * pool user and only sees {@code public}. {@code ROLE NONE} is the pool user itself; it is set explicitly so that a
      * session {@code SET ROLE} left on the connection by a fault cannot carry a tenant role into this transaction.
      */
     public static String withoutTenant() {
-        return "SET LOCAL ROLE NONE; SET LOCAL search_path TO public, pg_temp";
+        return "SET LOCAL ROLE NONE; SET LOCAL search_path TO public";
     }
 
     /**

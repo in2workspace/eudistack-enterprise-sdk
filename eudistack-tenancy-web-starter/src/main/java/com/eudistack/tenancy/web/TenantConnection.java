@@ -19,7 +19,7 @@ import com.eudistack.tenancy.TenantTransactions;
  *
  * <p>{@code createStatement}, {@code prepareStatement} and {@code prepareCall}: if autocommit is off and this
  * transaction has not assumed the role yet, run {@code SET LOCAL ROLE} and {@code SET LOCAL search_path} on the
- * delegate first. Without tenant, {@code SET LOCAL ROLE NONE} and {@code SET LOCAL search_path TO public, pg_temp}
+ * delegate first. Without tenant, {@code SET LOCAL ROLE NONE} and {@code SET LOCAL search_path TO public}
  * (EUD-378, assumption S-3).
  * {@code commit}, {@code rollback}, a change of autocommit and {@code close} end the transaction and forget it.
  *
