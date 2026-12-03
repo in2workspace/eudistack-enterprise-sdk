@@ -23,7 +23,12 @@ publishing {
             name = project.name
             description = provider { project.description }
             url = "https://github.com/in2workspace/eudistack-enterprise-sdk"
-            // The licence is pending the Tech Lead's decision on the public repository (EUD-378, point 4).
+            licenses {
+                license {
+                    name = "Apache-2.0"
+                    url = "https://www.apache.org/licenses/LICENSE-2.0"
+                }
+            }
             scm {
                 url = "https://github.com/in2workspace/eudistack-enterprise-sdk"
                 connection = "scm:git:https://github.com/in2workspace/eudistack-enterprise-sdk.git"

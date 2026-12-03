@@ -69,3 +69,7 @@ Los cuerpos de error son fijos y no repiten el valor recibido. Las rutas de `exc
 La publicación en GitHub Packages solo la hace el workflow `Publish`, al subir un tag `v<versión>` sobre un commit de `main`. La versión está en `build.gradle.kts` y es la misma para el BOM y los módulos.
 
 Diseño: `design-sdk-multimodulo.md` y `aislamiento-base-de-datos-por-rol-de-tenant.md`, en la documentación de la plataforma.
+
+## Licencia
+
+Apache-2.0. Ver [`LICENSE`](LICENSE).
