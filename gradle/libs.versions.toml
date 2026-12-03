@@ -12,7 +12,7 @@ grpc = "1.75.0"
 opentelemetry-proto = "1.5.0-alpha"
 # Paired with the opentelemetry-api of Boot 3.5.11 (1.49.0). The instrumentation BOM is not imported: it would
 # raise the API above the one Boot governs (design §8).
-opentelemetry-logback-appender = "2.15.0-alpha"
+opentelemetry-logback-appender = "2.34.0-alpha"
 logstash-logback-encoder = "9.0"
 datasource-micrometer = "1.5.0"
 # The version Spring Boot 3.5.11 manages; the BOM states it for the services that do not import Boot's BOM.
