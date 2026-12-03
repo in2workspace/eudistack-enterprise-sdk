@@ -1,6 +1,8 @@
 [versions]
 # The line of the consuming services (3.5.x). The modules do not force another Boot line.
 spring-boot = "3.5.16"
+# Jackson 2 above the 2.21.4 of Spring Boot 3.5.16: CVE-2026-89407 is fixed in 2.21.7.
+jackson2 = "2.21.7"
 spring-dependency-management = "1.1.7"
 archunit = "1.5.1"
 checkstyle = "10.20.1"
