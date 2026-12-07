@@ -28,6 +28,7 @@ Todos los cambios relevantes de este repositorio se anotan aquí. El formato sig
 ### Notas
 
 - `logstash-logback-encoder` 9.0 usa Jackson 3 (`tools.jackson`), que convive con el Jackson 2 de Spring Boot 3.5.
+- `datasource-micrometer-opentelemetry` trae `jsqlparser` 5.3, con doble licencia (Apache-2.0 o LGPL-2.1). Se usa bajo Apache-2.0. El control de licencias del CI no reconoce `LGPL-2.1-only` como la `LGPL-2.1` permitida, así que lleva una excepción aprobada en `.github/license-exceptions.json` que caduca el 2027-06-05.
 - El span JDBC empieza al ejecutar la sentencia, y el `SET LOCAL` de la tenancy corre al prepararla; en R2DBC corre en `beginTransaction`, que no se observa: el span no incluye ese tiempo (EUD-379, pendiente del Tech Lead).
 
 ## [0.2.0]
