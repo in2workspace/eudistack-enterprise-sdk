@@ -10,11 +10,12 @@ import java.util.regex.Pattern;
  * every string value of the JSON line and on the OTLP log record. The base patterns always apply and cannot be turned
  * off; the patterns of {@code eudistack.observability.mask.extra-patterns} apply after them.
  *
- * <p>Base patterns: JWT; the credential after {@code Bearer}, {@code Basic} or {@code DPoP} (the scheme word is
- * kept); e-mail addresses, also with {@code %40}; the value of a password, secret, token, API key, OTP, PIN or
- * {@code tx_code} given by its key ({@code key=value}, {@code key: value}, {@code "key":"value"}; the key is kept);
- * NIE; DNI; and a 9-digit number (the number of a colegiado). A masked value becomes {@value #MASK}, with no prefix
- * of the original left.
+ * <p>Base patterns: JWT, and SD-JWT with its disclosures; the credential after {@code Bearer}, {@code Basic} or
+ * {@code DPoP} (the scheme word is kept); e-mail addresses, also with {@code %40}; the value of a password, secret,
+ * token, API key, OTP, PIN, {@code tx_code}, pre-authorized code, authorization code, {@code code_verifier},
+ * {@code c_nonce}, cookie or session id given by its key ({@code key=value}, {@code key: value},
+ * {@code "key":"value"}; the key is kept); NIE; DNI; and a 9-digit number (the number of a colegiado). A masked
+ * value becomes {@value #MASK}, with no prefix of the original left.
  *
  * <p>The cost is bounded (design §7, SEC-27): every quantifier that can repeat over attacker text has an upper bound
  * or is possessive, which {@code java.util.regex} matches without recursion and without going back; a pattern that
@@ -35,9 +36,16 @@ public final class PersonalDataMask {
     /** What ends a text cut at {@link #MAX_LENGTH}. */
     public static final String CUT = "...[cut]";
 
-    /** The names of a key whose value is a secret: alone, or at the end of a longer key of at most 48 characters. */
-    private static final String SECRET_KEY =
-            "[\\w.-]{0,48}?(?:password|passwd|pwd|secret|token|api[_-]?key|otp(?:[_-]?code)?|pin(?:[_-]?code)?|tx_code)";
+    /*
+     * The names of a key whose value is a secret: alone, or at the end of a longer key of at most 48 characters.
+     * Besides the generic ones, those of OID4VCI and OAuth that carry a secret or a value bound to one: the
+     * pre-authorized code, the authorization code, the PKCE verifier and the c_nonce; and the session: cookie and
+     * session id. A key named just "code" is not one: it is also the code of an error or of a country.
+     */
+    private static final String SECRET_KEY = "[\\w.-]{0,48}?(?:password|passwd|pwd|secret|token|api[_-]?key"
+            + "|otp(?:[_-]?code)?|pin(?:[_-]?code)?|tx_code"
+            + "|pre[_-]?authori[sz]ed[_-]?code|(?:authori[sz]ation|auth)[_-]?code|code[_-]?verifier|c[_-]?nonce"
+            + "|cookie|session[_-]?id)";
 
     private static final Pattern SECRET_KEY_NAME = Pattern.compile("(?i)" + SECRET_KEY);
 
@@ -46,10 +54,12 @@ public final class PersonalDataMask {
 
     /*
      * Not \b: '-' is not a word character, so "eyJ-eyJ-..." would start a match at every eyJ and read the rest of the
-     * run each time (review EUD-379 B7). The look-behind starts it once per base64url run.
+     * run each time. The look-behind starts it once per base64url run.
+     * An SD-JWT goes on after the JWS with '~' and its disclosures, base64url of the personal data, and may end with
+     * a key binding JWT: everything after the JWS up to the last '~' segment is part of the match.
      */
-    private static final Pattern JWT =
-            Pattern.compile("(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]*+(?:\\.[A-Za-z0-9_-]*+){1,4}");
+    private static final Pattern JWT = Pattern.compile(
+            "(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]*+(?:\\.[A-Za-z0-9_-]*+){1,4}(?:~[A-Za-z0-9._-]*+)*+");
 
     /*
      * Key, then an optional closing quote (also escaped, \"), then ':' or '=' (also URL-encoded, %3A or %3D), then the

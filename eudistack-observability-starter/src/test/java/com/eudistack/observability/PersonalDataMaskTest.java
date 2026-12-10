@@ -41,6 +41,12 @@ class PersonalDataMaskTest {
         "otp=482913                            | 482913",
         "pin: 7391                             | 7391",
         "tx_code=55512                         | 55512",
+        "pre-authorized_code=SplxlOBeZQQYbYS6  | SplxlOBeZQQYbYS6",
+        "authorization_code=Qcb0Orv1zh30vL1M   | Qcb0Orv1zh30vL1M",
+        "code_verifier=dBjftJeZ4CVPmB92K27uhb  | dBjftJeZ4CVPmB92K27uhb",
+        "c_nonce: tZignsnFbpM8                 | tZignsnFbpM8",
+        "Cookie: SESSION=Zm9vYmFyYmF6          | Zm9vYmFyYmF6",
+        "sessionId=9a8b7c6d5e                  | 9a8b7c6d5e",
         "dni 12345678Z ok                      | 12345678Z",
         "nie X1234567L ok                      | X1234567L",
         "colegiado 280012345 ok                | 280012345",
@@ -133,6 +139,8 @@ class PersonalDataMaskTest {
                 Arguments.of("unclosed escaped quotes", "password=\\\"".repeat(size / 11)),
                 Arguments.of("secret keys in one run", "pwd-".repeat(size / 4)),
                 Arguments.of("NIE starts in one run", "X-1234567-".repeat(size / 10)),
+                Arguments.of("SD-JWT of many disclosures", "eyJ.a" + "~a.".repeat(size / 3)),
+                Arguments.of("SD-JWT starts in one run", "eyJ.a~".repeat(size / 6)),
                 Arguments.of("longer than the limit, one word", "a".repeat(size + 4_096)));
     }
 
@@ -160,6 +168,25 @@ class PersonalDataMaskTest {
         assertThat(thread.isAlive()).as("still masking after %d ms", millis).isFalse();
         assertThat(result.get()).isInstanceOf(String.class);
         assertThat(millis).isLessThan(1_000);
+    }
+
+    // An SD-JWT: the JWS, two disclosures with personal data, and with or without a key binding JWT.
+    static final String DISCLOSURE_1 = "WyJfMjZiYzRMVC1hYzZxMktJNmNCVzVlcyIsImZhbWlseV9uYW1lIiwiTcO2Yml1cyJd";
+    static final String DISCLOSURE_2 = "WyJlbHVWNU9nM2dTTklJOEVZbnN4QV9BIiwiZ2l2ZW5fbmFtZSIsIkVyaWthIl0";
+    static final String KB_JWT = "eyJhbGciOiJFUzI1NiIsInR5cCI6ImtiK2p3dCJ9.eyJub25jZSI6IjEyMzQifQ.a2Itc2ln";
+    static final String SD_JWT = JWT + "~" + DISCLOSURE_1 + "~" + DISCLOSURE_2 + "~";
+
+    @ParameterizedTest
+    @ValueSource(strings = {"credential " + SD_JWT + " issued", "vp " + SD_JWT + KB_JWT + " sent",
+        "\"" + SD_JWT + "\"", "credential=" + SD_JWT + "&state=1"})
+    void apply_sdJwt_masksTheJwsTheDisclosuresAndTheKeyBinding(String text) {
+        // Act
+        String masked = PersonalDataMask.apply(text);
+
+        // Assert
+        assertThat(masked).contains(PersonalDataMask.MASK).doesNotContain("eyJ").doesNotContain("~")
+                .doesNotContain(DISCLOSURE_1).doesNotContain(DISCLOSURE_2).doesNotContain("Wy")
+                .doesNotContain("a2Itc2ln");
     }
 
     // B7: the anchor of the JWT pattern still finds a JWT after a space, an '=' or a quote.
@@ -281,7 +308,9 @@ class PersonalDataMaskTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"otp, 123456", "password, hunter2", "access_token, opaque", "PIN, 1234", "clientSecret, abc"})
+    @CsvSource({"otp, 123456", "password, hunter2", "access_token, opaque", "PIN, 1234", "clientSecret, abc",
+        "pre-authorized_code, SplxlOBeZQQYbYS6", "code_verifier, dBjftJeZ4CVP", "c_nonce, tZignsnFbp",
+        "Cookie, SESSION=abc", "JSESSIONID, 9a8b7c"})
     void apply_secretKey_masksTheWholeValue(String key, String value) {
         // Act & Assert
         assertThat(PersonalDataMask.apply(key, value)).isEqualTo(PersonalDataMask.MASK);
@@ -292,6 +321,16 @@ class PersonalDataMaskTest {
         // Act & Assert
         assertThat(PersonalDataMask.apply("user", "x@y.es")).isEqualTo(PersonalDataMask.MASK);
         assertThat(PersonalDataMask.apply("path", "/credentials")).isEqualTo("/credentials");
+    }
+
+    // An error code, a country code or the lifetime of a c_nonce are not secrets.
+    @ParameterizedTest
+    @ValueSource(strings = {"code", "errorCode", "country_code", "status-code", "c_nonce_expires_in"})
+    void apply_keyThatOnlyLooksLikeASecret_keepsTheValue(String key) {
+        // Act & Assert
+        assertThat(PersonalDataMask.isSecretKey(key)).isFalse();
+        assertThat(PersonalDataMask.apply(key, "ES-42")).isEqualTo("ES-42");
+        assertThat(PersonalDataMask.apply(key + "=ES-42")).isEqualTo(key + "=ES-42");
     }
 
     @Test

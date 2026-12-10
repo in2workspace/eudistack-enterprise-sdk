@@ -52,6 +52,13 @@ class LogbackBaseConfigurationTest {
     private static final List<String> EC08_VALUES = List.of("tkn-9f8e7d", "Y3JlZDEyMw==", "juan.perez", "example.es",
             "pw-Zq81", JWT, CAUSE_JWT, "482913");
 
+    // OID4VCI and OAuth: an SD-JWT with its disclosures, the pre-authorized code and the PKCE verifier.
+    private static final String SD_JWT = JWT + "~WyJfMjZiYzRMVC1hYzZxMktJNmNCVzVlcyIsImZhbWlseV9uYW1lIiwiTcO2Yml1cyJd~";
+    private static final String OID4VCI_MESSAGE = "credential " + SD_JWT + " token request"
+            + " pre-authorized_code=SplxlOBeZQQYbYS6 code_verifier=dBjftJeZ4CVPmB92K27uhb c_nonce: tZignsnFbpM8";
+    private static final List<String> OID4VCI_VALUES = List.of("SplxlOBeZQQYbYS6", "dBjftJeZ4CVPmB92K27uhb",
+            "tZignsnFbpM8", "WyJfMjZiYzRMVC1hYzZxMktJNmNCVzVlcyIsImZhbWlseV9uYW1lIiwiTcO2Yml1cyJd", "eyJ");
+
     // The default limit of the OpenTelemetry appender (numLogsCapturedBeforeOtelInstall).
     private static final int BUFFER_LIMIT = 1000;
 
@@ -362,6 +369,55 @@ class LogbackBaseConfigurationTest {
                 .contains("Caused by").contains("Suppressed");
         String everything = body + record.getAttributes();
         EC08_VALUES.forEach(value -> assertThat(everything).doesNotContain(value));
+    }
+
+    @Test
+    void textLine_oid4vciSecretsAndSdJwt_areMasked(CapturedOutput output) {
+        // Arrange
+        initialize("local");
+
+        // Act
+        LOG.info(OID4VCI_MESSAGE);
+
+        // Assert
+        assertThat(output.getOut()).contains("pre-authorized_code=***").contains("code_verifier=***")
+                .contains("c_nonce: ***").contains("credential ***");
+        OID4VCI_VALUES.forEach(value -> assertThat(output.getOut()).doesNotContain(value));
+    }
+
+    @Test
+    void jsonLine_oid4vciSecretsAndSdJwt_areMaskedInTheMessageAndByKey(CapturedOutput output) throws Exception {
+        // Arrange
+        initialize("stg");
+
+        // Act
+        LOG.atInfo().addKeyValue("pre-authorized_code", "SplxlOBeZQQYbYS6")
+                .addKeyValue("code_verifier", "dBjftJeZ4CVPmB92K27uhb").log(OID4VCI_MESSAGE);
+
+        // Assert
+        String line = lastLine(output.getOut());
+        JsonNode json = new ObjectMapper().readTree(line);
+        assertThat(json.get("pre-authorized_code").asText()).isEqualTo("***");
+        assertThat(json.get("code_verifier").asText()).isEqualTo("***");
+        assertThat(json.get("message").asText()).contains("pre-authorized_code=***").contains("credential ***");
+        OID4VCI_VALUES.forEach(value -> assertThat(line).doesNotContain(value));
+    }
+
+    @Test
+    void otlpRecord_oid4vciSecretsAndSdJwt_areMaskedInTheBodyAndByKey() {
+        // Arrange
+        initialize("stg");
+        install();
+
+        // Act
+        LOG.atInfo().addKeyValue("pre-authorized_code", "SplxlOBeZQQYbYS6")
+                .addKeyValue("code_verifier", "dBjftJeZ4CVPmB92K27uhb").log(OID4VCI_MESSAGE);
+
+        // Assert
+        LogRecordData record = exported.getFinishedLogRecordItems().getLast();
+        assertThat(record.getBodyValue().asString()).contains("pre-authorized_code=***").contains("credential ***");
+        String everything = record.getBodyValue().asString() + record.getAttributes();
+        OID4VCI_VALUES.forEach(value -> assertThat(everything).doesNotContain(value));
     }
 
     // ES-04
