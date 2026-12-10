@@ -36,10 +36,28 @@ dependencies {
     "testImplementation"("org.springframework.boot:spring-boot-starter-test")
     "testImplementation"(libs.findLibrary("archunit-junit5").get())
     "testRuntimeOnly"("org.junit.platform:junit-platform-launcher")
+    // Only for the Checkstyle tool, which is not published: the patched versions of what it brings, which the
+    // vulnerability scan of the lock files would otherwise report (SEC-29).
+    constraints {
+        "checkstyle"("com.google.guava:guava:33.8.0-jre") { because("CVE-2026-102554") }
+        "checkstyle"("org.codehaus.plexus:plexus-utils:3.6.4") { because("CVE-2025-67030") }
+    }
 }
 
 tasks.withType<JavaCompile>().configureEach {
     options.compilerArgs.add("-parameters")
+}
+
+// httpcore5 is managed by Boot, whose version (5.3.6) the dependency management plugin also applies to the
+// Checkstyle tool: raised only there (SEC-29), as CVE-2026-54399 and CVE-2026-54428 are fixed in 5.4.3. The modules
+// keep the version of Boot.
+configurations.named("checkstyle") {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "org.apache.httpcomponents.core5") {
+            useVersion("5.4.4")
+            because("CVE-2026-54399, CVE-2026-54428")
+        }
+    }
 }
 
 checkstyle {

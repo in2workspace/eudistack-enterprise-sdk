@@ -1,27 +1,27 @@
 [versions]
 # The line of the consuming services (3.5.x). The modules do not force another Boot line.
-spring-boot = "3.5.11"
-# Same line as the services. 3.5.16 brings logback 1.5.34, whose SPDX licence (LGPL-2.1-only) the shared
-# license gate blocks; it comes back with the fix of the gate. Meanwhile logback stays on 1.5.32.
-# Jackson 2 above the one of Spring Boot 3.5.11 (2.19.4): CVE-2026-89407 is fixed in 2.21.7.
+# Last patch of the 3.5 line, with the CVE fixes of Spring Framework 6.2.19, Micrometer 1.15.12 and logback 1.5.34.
+# logback 1.5.34 declares LGPL-2.1-only, which the license gate only accepts through an approved exception.
+spring-boot = "3.5.16"
+# Jackson 2 above the one of Spring Boot 3.5.16 (2.21.4): CVE-2026-89407 is fixed in 2.21.7.
 jackson2 = "2.21.7"
 # Jackson 3 of logstash-logback-encoder 9.0 (3.0.1): last patch of the 3.1 line, with the fixes of CVE-2026-29062 (3.1.0), CVE-2026-68494 and CVE-2026-54512 (3.1.4).
 jackson3 = "3.1.9"
 spring-dependency-management = "1.1.7"
 archunit = "1.5.1"
-checkstyle = "10.20.1"
+checkstyle = "10.26.1"
 jacoco = "0.8.14"
 # Observability (0.3.0, design-sdk-observabilidad.md §5.1): the versions the four core services already run, except
 # gRPC: 1.75.0 is the first whose shaded Netty (4.1.124) fixes CVE-2025-24970, and it is above the 1.71.0 the
 # OpenTelemetry gRPC sender asks for, so the gRPC BOM aligns every io.grpc artifact (review EUD-379 W7).
 grpc = "1.86.0"
 opentelemetry-proto = "1.5.0-alpha"
-# Paired with the opentelemetry-api of Boot 3.5.11 (1.49.0). The instrumentation BOM is not imported: it would
+# Paired with the opentelemetry-api of Boot 3.5.16 (1.49.0). The instrumentation BOM is not imported: it would
 # raise the API above the one Boot governs (design §8).
 opentelemetry-logback-appender = "2.15.0-alpha"
 logstash-logback-encoder = "9.0"
 datasource-micrometer = "1.5.1"
-# The version Spring Boot 3.5.11 manages; the BOM states it for the services that do not import Boot's BOM.
+# The version Spring Boot 3.5.16 manages; the BOM states it for the services that do not import Boot's BOM.
 r2dbc-proxy = "1.1.6.RELEASE"
 
 [libraries]
