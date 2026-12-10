@@ -7,7 +7,8 @@ plugins {
     id("org.cyclonedx.bom") version "2.2.0"
 }
 
-// Versions fixed with a lock file per module (SEC-29). After changing a dependency:
+// Versions fixed with a lock file per module, and an empty one for the root, which has no configurations (SEC-29).
+// After changing a dependency:
 // ./gradlew resolveAndLockAll --write-locks
 allprojects {
     dependencyLocking {
@@ -16,6 +17,7 @@ allprojects {
 }
 
 tasks.register("resolveAndLockAll") {
+    group = "dependencies"
     description = "Resolves every resolvable configuration of every module, to write the lock files."
     notCompatibleWithConfigurationCache("Resolves configurations of all projects at execution time")
     doFirst {
