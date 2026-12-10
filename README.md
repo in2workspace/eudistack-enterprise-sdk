@@ -45,7 +45,7 @@ dependencies {
 | `eudistack.tenancy.schema-suffix` | Servicio multitenant | `_issuer`, `_business_wallet`, `_verifier`, `_issuance_portal` |
 | `eudistack.tenancy.fixed-tenant` | Servicio de un solo tenant, junto con `schema-override` | Slug del tenant, por ejemplo `cgcom` |
 | `eudistack.tenancy.schema-override` | Servicio de un solo tenant, junto con `fixed-tenant` | Esquema fijo, por ejemplo `cgcom_adapter` |
-| `eudistack.tenancy.validate-registry` | Opcional | `true` por defecto: los filtros comprueban que el tenant existe y está activo en `public.tenant_registry` (caché de 60 s). Con `false` entra cualquier slug bien formado: solo para un servicio al que no se llega sin pasar por un ingress de confianza |
+| `eudistack.tenancy.validate-registry` | Opcional | `true` por defecto: los filtros comprueban que el tenant existe y está activo en `public.tenant_registry` (caché de 60 s). Con `false` entra cualquier slug bien formado, y la etiqueta `tenant` de las métricas deja de estar acotada por el registro: cada slug inventado abre series nuevas. Solo para un servicio al que no se llega sin pasar por un ingress de confianza |
 | `eudistack.tenancy.exclude-paths` | Opcional | Rutas que los filtros no tocan. Por defecto `/health/**`, `/info`, `/prometheus`, `/actuator/**`, `/.well-known/**` |
 | `spring.flyway.url`, `user` y `password` | Todos | El usuario de Flyway (`eudistack_flyway_user`), no el del pool |
 | `spring.flyway.locations` | Todos | Migraciones de los esquemas de tenant, por ejemplo `classpath:db/tenant` |
