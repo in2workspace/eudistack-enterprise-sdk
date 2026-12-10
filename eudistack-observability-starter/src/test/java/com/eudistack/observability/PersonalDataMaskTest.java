@@ -34,6 +34,9 @@ class PersonalDataMaskTest {
         "DPoP aGVsbG8td29ybGQ                  | aGVsbG8td29ybGQ",
         "mail juan.perez@example.es sent       | juan.perez",
         "mail juan.perez%40example.es sent     | juan.perez",
+        "mailto:ana.ruiz@example.es            | ana.ruiz",
+        "mail " + LONG_LOCAL_PART + "@example.es | " + LONG_LOCAL_PART,
+        "com.example.service.config.client.datasource.primary.password=Sup3r | Sup3r",
         "password=Sup3rS3cret! next            | Sup3rS3cret",
         "client_secret: s3cr3tV4lue            | s3cr3tV4lue",
         "refreshToken=tok_9f8e7d               | tok_9f8e7d",
@@ -112,6 +115,9 @@ class PersonalDataMaskTest {
                 .isEqualTo("password=*** user=42 status: ok");
     }
 
+    // Longer than the 64 characters of RFC 5321: masked whole, not only its last 64 characters.
+    static final String LONG_LOCAL_PART = "a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5";
+
     static Stream<Arguments> hostileTexts() {
         int size = 64 * 1024;
         return Stream.of(
@@ -141,7 +147,34 @@ class PersonalDataMaskTest {
                 Arguments.of("NIE starts in one run", "X-1234567-".repeat(size / 10)),
                 Arguments.of("SD-JWT of many disclosures", "eyJ.a" + "~a.".repeat(size / 3)),
                 Arguments.of("SD-JWT starts in one run", "eyJ.a~".repeat(size / 6)),
-                Arguments.of("longer than the limit, one word", "a".repeat(size + 4_096)));
+                Arguments.of("longer than the limit, one word", "a".repeat(size + 4_096)),
+                // Review round 3, W7: a long run of key or e-mail characters cost hundreds of milliseconds.
+                Arguments.of("word characters with underscores", "a_".repeat(size / 2)),
+                Arguments.of("percent signs in a local part", "a%".repeat(size / 2)),
+                Arguments.of("secret words without a separator", "password".repeat(size / 8)),
+                Arguments.of("e-mail starts in one run", "a.a@".repeat(size / 4)));
+    }
+
+    @Test
+    void apply_hostileTexts_costMillisecondsNotHundreds() {
+        // Arrange: the worst inputs of review round 3 (W7), warmed up; the best of three runs, so a pause of the
+        // machine does not count. Design 1.2 section 7: the 1 ms of a normal line includes the mask; a hostile text
+        // of 64 KiB is bounded by its length.
+        List<String> texts = hostileTexts().map(arguments -> (String) arguments.get()[1]).toList();
+        texts.forEach(PersonalDataMask::apply);
+
+        for (String text : texts) {
+            long best = Long.MAX_VALUE;
+            for (int run = 0; run < 3; run++) {
+                // Act
+                long start = System.nanoTime();
+                PersonalDataMask.apply(text);
+                best = Math.min(best, System.nanoTime() - start);
+            }
+
+            // Assert
+            assertThat(best / 1_000_000).as("%s...", text.substring(0, 12)).isLessThan(100);
+        }
     }
 
     @ParameterizedTest(name = "[{index}] {0}")

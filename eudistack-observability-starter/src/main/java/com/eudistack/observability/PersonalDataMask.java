@@ -42,12 +42,12 @@ public final class PersonalDataMask {
      * pre-authorized code, the authorization code, the PKCE verifier and the c_nonce; and the session: cookie and
      * session id. A key named just "code" is not one: it is also the code of an error or of a country.
      */
-    private static final String SECRET_KEY = "[\\w.-]{0,48}?(?:password|passwd|pwd|secret|token|api[_-]?key"
+    private static final String SECRET_WORD = "(?:password|passwd|pwd|secret|token|api[_-]?key"
             + "|otp(?:[_-]?code)?|pin(?:[_-]?code)?|tx_code"
             + "|pre[_-]?authori[sz]ed[_-]?code|(?:authori[sz]ation|auth)[_-]?code|code[_-]?verifier|c[_-]?nonce"
             + "|cookie|session[_-]?id)";
 
-    private static final Pattern SECRET_KEY_NAME = Pattern.compile("(?i)" + SECRET_KEY);
+    private static final Pattern SECRET_KEY_NAME = Pattern.compile("(?i)[\\w.-]{0,48}?" + SECRET_WORD);
 
     private static final Pattern AUTHORIZATION_SCHEME =
             Pattern.compile("(?i)\\b(Bearer|Basic|DPoP)(\\s++)[A-Za-z0-9._~+/=-]++");
@@ -71,9 +71,12 @@ public final class PersonalDataMask {
      *   next "key=" or "key:" (unquotedEnd): it takes spaces and ';' with it, as it is safer to mask the rest of the
      *   line than to leave the tail of a password.
      * The ends of the last two are found by walking the text once, not by the pattern, so a line of many keys costs
-     * its length and not its length times the number of keys (review EUD-379 W1).
+     * its length and not its length times the number of keys.
+     * The match starts at the secret word, not at the start of the key: what comes before it is copied as it is, and
+     * trying every prefix of up to 48 characters at every word boundary cost hundreds of milliseconds on a long run
+     * of word characters. A secret word at the end of a key of any length is masked.
      */
-    private static final Pattern SECRET_BY_KEY = Pattern.compile("(?i)(\\b" + SECRET_KEY
+    private static final Pattern SECRET_BY_KEY = Pattern.compile("(?i)(" + SECRET_WORD
             + "\\b(?:\\\\?[\"'])?\\s{0,8}(?:[:=]|%3[ad])\\s{0,8})"
             + "(\\\\\"(?:[^\"\\\\]++|\\\\(?!\")[\\s\\S]?)*+(?:\\\\\"|\\z)"
             + "|\"[^\"\\\\]*+(?:\\\\[\\s\\S]?[^\"\\\\]*+)*+(?:\"|\\z)"
@@ -90,9 +93,14 @@ public final class PersonalDataMask {
     /* The characters of a word the cut does not split: those of a JWT, a credential, an e-mail and a DNI or NIE. */
     private static final String WORD_SYMBOLS = "._%+@~/=-";
 
-    /* Local part of at most 64 characters, at most 10 labels of at most 63 characters: RFC 5321 limits. */
-    private static final Pattern EMAIL = Pattern.compile(
-            "(?i)[a-z0-9._%+-]{1,64}(?:@|%40)[a-z0-9-]{1,63}(?:\\.[a-z0-9-]{1,63}){0,9}\\.[a-z]{2,63}");
+    /*
+     * The local part starts once per run of its characters (the look-behind) and is read whole, without giving back
+     * (possessive): a long run without '@' costs its length once, not once per character. '%' is part of it unless it
+     * starts the "%40" of a URL-encoded '@'. The domain has at most 10 labels of at most 63 characters (RFC 5321),
+     * each read whole; only the number of labels is tried again, to leave the last one as the top-level domain.
+     */
+    private static final Pattern EMAIL = Pattern.compile("(?i)(?<![a-z0-9._%+-])(?:[a-z0-9._+-]|%(?!40))++(?:@|%40)"
+            + "[a-z0-9-]{1,63}+(?:\\.[a-z0-9-]{1,63}+){0,9}\\.[a-z]{2,63}+");
 
     private static final Pattern NIE = Pattern.compile("(?i)\\b[XYZ]-?\\d{7}-?[A-HJ-NP-TV-Z]\\b");
 

@@ -15,12 +15,14 @@ import org.slf4j.event.KeyValuePair;
 
 /**
  * A logging event with the message, the MDC, the key-value pairs and the exception masked. The arguments are emptied,
- * so nothing downstream renders the original from the template and its arguments.
+ * so nothing downstream renders the original from the template and its arguments. The message is masked once, on
+ * first read: an appender reads it as the message and as the formatted message.
  */
 class MaskedLoggingEvent implements ILoggingEvent {
 
     private final ILoggingEvent delegate;
     private final IThrowableProxy throwable;
+    private String message;
 
     MaskedLoggingEvent(ILoggingEvent delegate) {
         this.delegate = delegate;
@@ -29,12 +31,18 @@ class MaskedLoggingEvent implements ILoggingEvent {
 
     @Override
     public String getMessage() {
-        return PersonalDataMask.apply(delegate.getFormattedMessage());
+        return getFormattedMessage();
     }
 
     @Override
     public String getFormattedMessage() {
-        return PersonalDataMask.apply(delegate.getFormattedMessage());
+        // A race between two threads masks twice and both get the same text: no lock needed.
+        String masked = message;
+        if (masked == null) {
+            masked = PersonalDataMask.apply(delegate.getFormattedMessage());
+            message = masked;
+        }
+        return masked;
     }
 
     @Override
