@@ -20,9 +20,11 @@ java {
 dependencyManagement {
     imports {
         mavenBom("org.springframework.boot:spring-boot-dependencies:${version("spring-boot")}")
-        // Imported after Boot, so it wins: Jackson 2 with the fix of CVE-2026-89407.
+        // Imported after Boot, so it wins in the build and tests of the SDK: Jackson 2 with the fix of
+        // CVE-2026-89407. The published POMs do not carry it: the service keeps the Jackson 2 of its Boot.
         mavenBom("com.fasterxml.jackson:jackson-bom:${version("jackson2")}")
-        // Jackson 3, which logstash-logback-encoder brings, with the fix of CVE-2026-29062.
+        // Jackson 3, which logstash-logback-encoder brings, with the fix of CVE-2026-29062. The service gets the
+        // same line through eudistack-sdk-bom.
         mavenBom("tools.jackson:jackson-bom:${version("jackson3")}")
     }
     // The published POM carries the resolved versions (versionMapping), not an import of the Boot BOM: the

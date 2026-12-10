@@ -3,17 +3,19 @@
 # Last patch of the 3.5 line, with the CVE fixes of Spring Framework 6.2.19, Micrometer 1.15.12 and logback 1.5.34.
 # logback 1.5.34 declares LGPL-2.1-only, which the license gate only accepts through an approved exception.
 spring-boot = "3.5.16"
-# Jackson 2 above the one of Spring Boot 3.5.16 (2.21.4): CVE-2026-89407 is fixed in 2.21.7.
+# Jackson 2 above the one of Spring Boot 3.5.16 (2.21.4), for the build and tests of the SDK only: CVE-2026-89407
+# is fixed in 2.21.7. The service gets the Jackson 2 of its own Boot BOM; the SDK does not impose it.
 jackson2 = "2.21.7"
-# Jackson 3 of logstash-logback-encoder 9.0 (3.0.1): last patch of the 3.1 line, with the fixes of CVE-2026-29062 (3.1.0), CVE-2026-68494 and CVE-2026-54512 (3.1.4).
+# Jackson 3 of logstash-logback-encoder 9.0 (3.0.1): last patch of the 3.1 line, with the fixes of CVE-2026-29062
+# (3.1.0), CVE-2026-68494 and CVE-2026-54512 (3.1.4). Boot 3.5 does not manage Jackson 3: the SDK BOM imports it.
 jackson3 = "3.1.9"
 spring-dependency-management = "1.1.7"
 archunit = "1.5.1"
 checkstyle = "10.26.1"
 jacoco = "0.8.14"
 # Observability (0.3.0, design-sdk-observabilidad.md §5.1): the versions the four core services already run, except
-# gRPC: 1.75.0 is the first whose shaded Netty (4.1.124) fixes CVE-2025-24970, and it is above the 1.71.0 the
-# OpenTelemetry gRPC sender asks for, so the gRPC BOM aligns every io.grpc artifact (review EUD-379 W7).
+# gRPC: 1.86.0, the last release, with the CVE fixes of its Netty 4.2.17; above the 1.71.0 the OpenTelemetry gRPC
+# sender asks for. The SDK BOM imports the gRPC BOM, so every io.grpc artifact resolves to this version.
 grpc = "1.86.0"
 opentelemetry-proto = "1.5.0-alpha"
 # Paired with the opentelemetry-api of Boot 3.5.16 (1.49.0). The instrumentation BOM is not imported: it would
@@ -28,6 +30,7 @@ r2dbc-proxy = "1.1.6.RELEASE"
 spring-boot-dependencies = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
 spring-dependency-management-plugin = { module = "io.spring.gradle:dependency-management-plugin", version.ref = "spring-dependency-management" }
 grpc-bom = { module = "io.grpc:grpc-bom", version.ref = "grpc" }
+jackson3-bom = { module = "tools.jackson:jackson-bom", version.ref = "jackson3" }
 opentelemetry-proto = { module = "io.opentelemetry.proto:opentelemetry-proto", version.ref = "opentelemetry-proto" }
 opentelemetry-logback-appender = { module = "io.opentelemetry.instrumentation:opentelemetry-logback-appender-1.0", version.ref = "opentelemetry-logback-appender" }
 logstash-logback-encoder = { module = "net.logstash.logback:logstash-logback-encoder", version.ref = "logstash-logback-encoder" }
