@@ -1,6 +1,6 @@
 name: sdk-build
 # Build & Test of the SDK, called by pr.yml and main.yml: unit, architecture and Testcontainers tests,
-# checkstyle and coverage of every module, and the vulnerability scan of the services.
+# checkstyle and coverage of every module, and the vulnerability scan of every dependency in the lock files.
 # The SDK is a library: there is no container image and no DAST.
 
 on:
@@ -36,17 +36,12 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-reports
-          path: "*/build/reports/tests"
+          path: "./*/build/reports/tests"
           retention-days: 7
 
-      # The Trivy scan below is the one of the services (eudistack-devops-workflows, ecs-api-pr.yml): it scans
-      # build/libs. The SDK has one jar per module, so they are gathered there first.
-      - name: Gather module jars
-        run: |
-          ./gradlew assemble --no-daemon
-          mkdir -p build/libs
-          cp */build/libs/*.jar build/libs/
-
+      # The SDK is a library: its jars carry only its own classes, not its dependencies, so the scan of build/libs that
+      # the services run over a fat jar would see nothing here. Trivy reads the gradle.lockfile of every module
+      # instead, with every direct and transitive dependency (SEC-29).
       - name: Get current date
         id: date
         run: echo "date=$(date -u +'%Y-%m-%d')" >> "$GITHUB_OUTPUT"
@@ -63,7 +58,7 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: 'fs'
-          scan-ref: 'build/libs'
+          scan-ref: '.'
           severity: 'HIGH,CRITICAL'
           exit-code: '1'
           ignore-unfixed: true
@@ -76,7 +71,7 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: 'fs'
-          scan-ref: 'build/libs'
+          scan-ref: '.'
           severity: 'HIGH,CRITICAL'
           exit-code: '0'
           ignore-unfixed: true
