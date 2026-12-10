@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.configuration.FluentConfiguration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
@@ -28,7 +29,15 @@ import org.springframework.core.Ordered;
  *
  * <p>The tenant role, {@code role_tenant_<slug>}, and its grant to {@value TenantSessionSql#POOL_USER} are created
  * by the tenant onboarding, not here: the Flyway user has no {@code CREATEROLE}. If the role is missing, or the pool
- * user is not a member of it, the start fails for that tenant (design 1.3, AD-5).
+ * user is not a member of it, the start of the service fails (design 1.3, AD-5).
+ *
+ * <p>It runs as an {@link ApplicationRunner}: the web server already listens, but Spring Boot does not publish
+ * {@code ReadinessState.ACCEPTING_TRAFFIC} until every runner has finished, so a readiness probe keeps traffic away
+ * while the schemas migrate.
+ *
+ * <p>Every tenant schema is migrated with the {@code spring.flyway.*} properties of the service, except those that
+ * name the schema ({@code schemas}, {@code default-schema}, {@code create-schemas}), which are fixed per tenant, and
+ * those of other databases or of Flyway Teams. See {@link #configure(FlywayProperties)}.
  */
 public class TenantSchemaFlywayMigrator implements ApplicationRunner, Ordered {
 
@@ -78,7 +87,8 @@ public class TenantSchemaFlywayMigrator implements ApplicationRunner, Ordered {
 
     /**
      * Grants {@code role_tenant_<slug>} usage of the schema, DML on its tables and sequences, and the same on the
-     * objects that {@value TenantSessionSql#FLYWAY_USER} creates later in it, except the Flyway history table: the
+     * objects that the user of the connection, the Flyway user ({@value TenantSessionSql#FLYWAY_USER} on the
+     * platform, or whatever {@code spring.flyway.user} says), creates later in it, except the Flyway history table: the
      * tenant role must not be able to rewrite which migrations ran. Every statement can run again with the same
      * result. Nothing is granted on {@code public.audit_outbox}: the outbox and its privileges belong to the audit
      * work order, not to this SDK (design-sdk-multimodulo.md, AD-5).
@@ -99,14 +109,15 @@ public class TenantSchemaFlywayMigrator implements ApplicationRunner, Ordered {
 
         String quotedRole = TenantSessionSql.quote(role);
         String quotedSchema = TenantSessionSql.quote(schema);
-        String flywayUser = TenantSessionSql.quote(TenantSessionSql.FLYWAY_USER);
+        // Without FOR ROLE, the default privileges are those of the current user: the one that migrates and so creates
+        // the objects, whatever spring.flyway.user names. No user name is concatenated.
         List<String> grants = List.of(
                 "GRANT USAGE ON SCHEMA " + quotedSchema + " TO " + quotedRole,
                 "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA " + quotedSchema + " TO " + quotedRole,
                 "GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA " + quotedSchema + " TO " + quotedRole,
-                "ALTER DEFAULT PRIVILEGES FOR ROLE " + flywayUser + " IN SCHEMA " + quotedSchema
+                "ALTER DEFAULT PRIVILEGES IN SCHEMA " + quotedSchema
                         + " GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO " + quotedRole,
-                "ALTER DEFAULT PRIVILEGES FOR ROLE " + flywayUser + " IN SCHEMA " + quotedSchema
+                "ALTER DEFAULT PRIVILEGES IN SCHEMA " + quotedSchema
                         + " GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO " + quotedRole,
                 "REVOKE ALL ON TABLE " + quotedSchema + "." + TenantSessionSql.quote(historyTable)
                         + " FROM " + quotedRole);
@@ -166,16 +177,72 @@ public class TenantSchemaFlywayMigrator implements ApplicationRunner, Ordered {
     }
 
     private void migrate(String url, String user, String password, String schema) {
-        Flyway.configure()
+        configure(flywayProperties)
                 .dataSource(url, user, password)
                 .schemas(schema)
                 .defaultSchema(schema)
                 .createSchemas(true)
-                .locations(flywayProperties.getLocations().toArray(String[]::new))
-                .table(flywayProperties.getTable())
-                .baselineOnMigrate(flywayProperties.isBaselineOnMigrate())
                 .load()
                 .migrate();
+    }
+
+    /**
+     * The Flyway configuration of the service as Spring Boot would build it for {@code spring.flyway.*}, without the
+     * data source and the schemas, which are per tenant. Left out: the properties of a database extension
+     * ({@code postgresql}, {@code oracle}, {@code sqlserver}, Kerberos), those of Flyway Teams,
+     * {@code dry-run-output}, {@code tablespace} and {@code jdbc-properties}.
+     */
+    static FluentConfiguration configure(FlywayProperties properties) {
+        FluentConfiguration configuration = Flyway.configure()
+                .locations(properties.getLocations().toArray(String[]::new))
+                .failOnMissingLocations(properties.isFailOnMissingLocations())
+                .encoding(properties.getEncoding())
+                .connectRetries(properties.getConnectRetries())
+                .connectRetriesInterval((int) properties.getConnectRetriesInterval().toSeconds())
+                .lockRetryCount(properties.getLockRetryCount())
+                .table(properties.getTable())
+                .baselineDescription(properties.getBaselineDescription())
+                .baselineVersion(properties.getBaselineVersion())
+                .baselineOnMigrate(properties.isBaselineOnMigrate())
+                .placeholders(properties.getPlaceholders())
+                .placeholderPrefix(properties.getPlaceholderPrefix())
+                .placeholderSuffix(properties.getPlaceholderSuffix())
+                .placeholderSeparator(properties.getPlaceholderSeparator())
+                .placeholderReplacement(properties.isPlaceholderReplacement())
+                .scriptPlaceholderPrefix(properties.getScriptPlaceholderPrefix())
+                .scriptPlaceholderSuffix(properties.getScriptPlaceholderSuffix())
+                .sqlMigrationPrefix(properties.getSqlMigrationPrefix())
+                .sqlMigrationSeparator(properties.getSqlMigrationSeparator())
+                .sqlMigrationSuffixes(properties.getSqlMigrationSuffixes().toArray(String[]::new))
+                .repeatableSqlMigrationPrefix(properties.getRepeatableSqlMigrationPrefix())
+                .cleanDisabled(properties.isCleanDisabled())
+                .group(properties.isGroup())
+                .mixed(properties.isMixed())
+                .outOfOrder(properties.isOutOfOrder())
+                .skipDefaultCallbacks(properties.isSkipDefaultCallbacks())
+                .skipDefaultResolvers(properties.isSkipDefaultResolvers())
+                .validateMigrationNaming(properties.isValidateMigrationNaming())
+                .validateOnMigrate(properties.isValidateOnMigrate())
+                .executeInTransaction(properties.isExecuteInTransaction());
+        if (properties.getInstalledBy() != null) {
+            configuration.installedBy(properties.getInstalledBy());
+        }
+        if (properties.getTarget() != null) {
+            configuration.target(properties.getTarget());
+        }
+        if (!properties.getInitSqls().isEmpty()) {
+            configuration.initSql(String.join("\n", properties.getInitSqls()));
+        }
+        if (properties.getLoggers() != null) {
+            configuration.loggers(properties.getLoggers());
+        }
+        if (properties.getIgnoreMigrationPatterns() != null) {
+            configuration.ignoreMigrationPatterns(properties.getIgnoreMigrationPatterns().toArray(String[]::new));
+        }
+        if (properties.getDetectEncoding() != null) {
+            configuration.detectEncoding(properties.getDetectEncoding());
+        }
+        return configuration;
     }
 
     private static String required(String value, String property) {

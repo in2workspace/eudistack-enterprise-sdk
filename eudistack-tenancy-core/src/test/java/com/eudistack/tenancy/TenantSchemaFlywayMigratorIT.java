@@ -228,6 +228,63 @@ class TenantSchemaFlywayMigratorIT {
                 .doesNotContain("role_tenant_a=U/eudistack_flyway_user");
     }
 
+    // AC-09: the default privileges are those of the user that migrates, whatever spring.flyway.user names
+    @Test
+    void run_flywayUserOfAnotherName_tablesItCreatesLaterAreGrantedToTheTenantRole() throws Exception {
+        // Arrange
+        TenancyPostgres.superuser("""
+                DO $$ BEGIN
+                  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'other_migrator') THEN
+                    CREATE ROLE other_migrator LOGIN PASSWORD 'other-secret';
+                  END IF;
+                END $$;
+                GRANT CREATE ON DATABASE "%s" TO other_migrator;
+                GRANT USAGE ON SCHEMA public TO other_migrator;
+                GRANT SELECT ON public.tenant_registry TO other_migrator;
+                """.formatted(TenancyPostgres.database()));
+        TenancyPostgres.tenantRole("a", true);
+        TenancyPostgres.registry(Map.of("a", "active"));
+        FlywayProperties flyway = flywayProperties();
+        flyway.setUser("other_migrator");
+        flyway.setPassword("other-secret");
+
+        new TenantSchemaFlywayMigrator(flyway, multiTenant()).run(new DefaultApplicationArguments());
+
+        // Act: a table created after the grants, by the same user, as the next migration would
+        try (Connection other = DriverManager.getConnection(TenancyPostgres.jdbcUrl(), "other_migrator",
+                "other-secret"); Statement statement = other.createStatement()) {
+            statement.execute("CREATE TABLE a_mig.later (id BIGSERIAL PRIMARY KEY)");
+        }
+
+        // Assert
+        assertThat(schemaOwner("a_mig")).isEqualTo("other_migrator");
+        try (Connection connection = TenancyPostgres.appConnection()) {
+            connection.setAutoCommit(false);
+            try (Statement statement = connection.createStatement()) {
+                statement.execute(TenantSessionSql.forTenant("a", "a_mig"));
+                statement.executeUpdate("INSERT INTO later DEFAULT VALUES");
+            }
+            connection.rollback();
+        }
+    }
+
+    // The spring.flyway.* properties of the service apply to every tenant schema, not only locations and table
+    @Test
+    void run_placeholderOfTheService_isReplacedInTheTenantMigration() throws Exception {
+        // Arrange
+        TenancyPostgres.tenantRole("a", true);
+        TenancyPostgres.registry(Map.of("a", "active"));
+        FlywayProperties flyway = flywayProperties();
+        flyway.setLocations(List.of("classpath:db/tenant-placeholder"));
+        flyway.setPlaceholders(Map.of("table_name", "replaced"));
+
+        // Act
+        new TenantSchemaFlywayMigrator(flyway, multiTenant()).run(new DefaultApplicationArguments());
+
+        // Assert
+        assertThat(tableOwner("a_mig", "replaced")).isEqualTo(TenancyPostgres.FLYWAY_USER);
+    }
+
     // ES-03: a GRANT that PostgreSQL rejects is not swallowed
     @Test
     void grantSchemaPrivileges_schemaOfAnotherOwner_throwsThePostgresError() throws Exception {
@@ -244,12 +301,16 @@ class TenantSchemaFlywayMigratorIT {
     }
 
     private static TenantSchemaFlywayMigrator migrator(EudistackTenancyProperties tenancy) {
+        return new TenantSchemaFlywayMigrator(flywayProperties(), tenancy);
+    }
+
+    private static FlywayProperties flywayProperties() {
         FlywayProperties flyway = new FlywayProperties();
         flyway.setUrl(TenancyPostgres.jdbcUrl());
         flyway.setUser(TenancyPostgres.FLYWAY_USER);
         flyway.setPassword(TenancyPostgres.FLYWAY_PASSWORD);
         flyway.setLocations(List.of("classpath:db/tenant-test"));
-        return new TenantSchemaFlywayMigrator(flyway, tenancy);
+        return flyway;
     }
 
     private static EudistackTenancyProperties multiTenant() {
