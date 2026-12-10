@@ -9,6 +9,24 @@
       "approved_on": "2026-12-07",
       "expires_on": "2027-06-05",
       "ticket": "EUD-379"
+    },
+    {
+      "purl": "pkg:maven/ch.qos.logback/logback-core@1.5.34?type=jar",
+      "license": "EPL-2.0, LGPL-2.1-only",
+      "reason": "Doble licencia: se usa bajo EPL-2.0, que esta en la allowlist. El control bloquea 'LGPL-2.1-only' por el mismo motivo que jsqlparser (la allowlist tiene el identificador antiguo 'LGPL-2.1'). Entra con Spring Boot 3.5.16, que corrige los CVE de logback 1.5.32 y de spring-boot, actuator, Micrometer y Spring Framework 6.2.16",
+      "approved_by": "Pendiente: DevOps Lead (revision CODEOWNERS de la PR #1)",
+      "approved_on": "2026-12-10",
+      "expires_on": "2027-06-08",
+      "ticket": "EUD-379"
+    },
+    {
+      "purl": "pkg:maven/ch.qos.logback/logback-classic@1.5.34?type=jar",
+      "license": "EPL-2.0, LGPL-2.1-only",
+      "reason": "Doble licencia: se usa bajo EPL-2.0, que esta en la allowlist. El control bloquea 'LGPL-2.1-only' por el mismo motivo que jsqlparser (la allowlist tiene el identificador antiguo 'LGPL-2.1'). Entra con Spring Boot 3.5.16, que corrige los CVE de logback 1.5.32 y de spring-boot, actuator, Micrometer y Spring Framework 6.2.16",
+      "approved_by": "Pendiente: DevOps Lead (revision CODEOWNERS de la PR #1)",
+      "approved_on": "2026-12-10",
+      "expires_on": "2027-06-08",
+      "ticket": "EUD-379"
     }
   ]
 }
