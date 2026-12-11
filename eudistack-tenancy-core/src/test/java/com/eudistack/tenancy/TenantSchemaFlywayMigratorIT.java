@@ -57,7 +57,7 @@ class TenantSchemaFlywayMigratorIT {
                 .contains("r|item|").contains("r|note|").contains("role_tenant_a=arwd/")
                 .contains("S|item_id_seq|").contains("role_tenant_a=rwU/")
                 .contains("default:r").contains("default:S");
-        // W5: the tenant role cannot rewrite which migrations ran.
+        // The tenant role cannot rewrite which migrations ran.
         assertThat(afterFirst).filteredOn(line -> line.startsWith("r|flyway_schema_history|"))
                 .singleElement().asString().doesNotContain("role_tenant_a");
     }

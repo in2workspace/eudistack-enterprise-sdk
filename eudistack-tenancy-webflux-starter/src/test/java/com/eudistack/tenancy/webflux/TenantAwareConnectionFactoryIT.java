@@ -191,7 +191,7 @@ class TenantAwareConnectionFactoryIT {
         StepVerifier.create(TenantReactiveContext.current()).verifyComplete();
     }
 
-    // B1: one transaction cannot carry the work of two tenants
+    // One transaction cannot carry the work of two tenants
     @Test
     void execute_otherTenantInTheSameTransaction_failsAndRollsBack() {
         // Arrange
@@ -234,7 +234,7 @@ class TenantAwareConnectionFactoryIT {
                 .verifyComplete();
     }
 
-    // B1: a transaction that began without tenant cannot take one later
+    // A transaction that began without tenant cannot take one later
     @Test
     void execute_tenantInsideATransactionWithoutTenant_fails() {
         // Arrange
