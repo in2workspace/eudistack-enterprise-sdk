@@ -80,17 +80,21 @@ public final class PersonalDataMask {
      *   | end of the text, '\r' or '\n'                     | yes                                               |
      *   | '&' followed by "key=" or "key:"                 | yes: the next parameter of a query                |
      *   | a white space followed by "key=" or "key:"       | yes: the next field of a message                  |
-     *   | a run of ',' '}' ']' followed by the end, a      | yes: before its last ',' if the run ends in one   |
-     *   | white space or '&' + key                         | (", " of a Map), after the whole run otherwise: a |
-     *   |                                                  | '}' or ']' may be the end of the password         |
+     *   | a run of ',' '}' ']' followed by the end of the  | yes: before its last ',' if the run ends in one   |
+     *   | text or line, '&' + key, or white space + key,   | (", " of a Map), after the whole run otherwise: a |
+     *   | end of the text or of the line                   | '}' or ']' may be the end of the password         |
      *   | any other character: a quote, ';', a space or a  | no: it is masked with the value                   |
      *   | ',' '}' ']' '&' followed by anything else        |                                                   |
-     * So a password never leaves more than a final ',' in clear, and the mask takes more than the
-     * value when the line goes on without one of those ends (",\"x\":1" after an unquoted value, or a message
+     * A closing quote or bracket after an unquoted key ends the value under the same rule, without the run; after a
+     * quoted key (JSON) any white space or ',' '}' ']' before the next key ends it too. When it does not, the quoted
+     * part or the structure is part of the password and the value goes on after it as an unquoted one.
+     * So a password, also a pass phrase with spaces, never leaves more than a final ',' in clear, and the mask takes
+     * more than the value when the line goes on without one of those ends (",\"x\":1" after an unquoted value, or a message
      * without a key after it): it is safer to mask the rest of the line than to leave the tail of a password. Left
      * out, as debt: a raw password that holds "&key=" or " key=", which cannot be told from the next parameter.
-     * The value of a cookie header ("Cookie" or "Set-Cookie") runs to the end of the line: its cookies are pairs
-     * "name=value" whose names, such as Spring's SESSION, do not end in a secret word.
+     * Also left out, as debt: JSON escaped twice, whose quotes inside a value cannot be told from its end.
+     * The value of a cookie header ("Cookie" or "Set-Cookie", not a longer key or a JSON field) runs to the end of the
+     * line: its cookies are pairs "name=value" whose names, such as Spring's SESSION, do not end in a secret word.
      * The ends of the last two are found by walking the text once, not by the pattern, so a line of many keys costs
      * its length and not its length times the number of keys.
      * The match starts at the secret word, not at the start of the key: what comes before it is copied as it is, and
@@ -220,7 +224,7 @@ public final class PersonalDataMask {
             int valueEnd = match.end("value");
             String masked;
             boolean json = match.group("keyClose") != null;
-            if (isCookie(match.group(1))) {
+            if (!json && isCookieHeader(text, match.start(), match.group(1))) {
                 masked = MASK;
                 valueEnd = lineEnd(text, valueStart);
             } else if (value.startsWith("\\\"")) {
@@ -229,7 +233,7 @@ public final class PersonalDataMask {
                     masked = closed ? "\\\"" + MASK + "\\\"" : "\\\"" + MASK;
                 } else {
                     masked = MASK;
-                    valueEnd = unquotedEnd(text, valueStart, nextKey);
+                    valueEnd = unquotedEnd(text, valueEnd, nextKey);
                 }
             } else if (value.length() == 3 && value.charAt(0) == '%') {
                 if (match.group("keyQuote") != null) {
@@ -248,13 +252,14 @@ public final class PersonalDataMask {
                     masked = closed ? quote + MASK + quote : quote + MASK;
                 } else {
                     masked = MASK;
-                    valueEnd = unquotedEnd(text, valueStart, nextKey);
+                    valueEnd = unquotedEnd(text, valueEnd, nextKey);
                 }
             } else if (value.charAt(0) == '[' || value.charAt(0) == '{') {
                 masked = MASK;
                 valueEnd = structureEnd(text, valueStart);
                 if (!endsAValue(text, valueEnd, nextKey, json, json)) {
-                    valueEnd = unquotedEnd(text, valueStart, nextKey);
+                    // The rest goes on after the structure, which is not walked again: a text costs its length.
+                    valueEnd = unquotedEnd(text, valueEnd, nextKey);
                 }
             } else {
                 masked = MASK;
@@ -369,27 +374,40 @@ public final class PersonalDataMask {
     }
 
     /*
-     * Whether what comes at index ends a value: the end of the text or of the line, a white space, '&' followed by a
-     * key, or, with runs, a run of ',' '}' ']' followed by one of those. In JSON (the key was quoted too), also ';',
-     * and a quote or a backslash after the run: the next key, "x" or \"x\".
+     * Whether what comes at index ends a value: the end of the text or of the line; a white space followed, after at
+     * most 8 spaces or tabs, by a key, the end of the text or of the line; or '&' followed by a key. With runs, first
+     * a run of ',' '}' ']'. In JSON (the key was quoted too) the closing quote is reliable: any white space after it
+     * ends the value, and so does a run followed by the next key, "x" or \"x\".
      * A quoted value or a structure after an unquoted key ends only without a run: its quote or bracket may be part of
      * the password, and a '}' or ']' after it the end of that password.
      */
     private static boolean endsAValue(String text, int index, Matcher nextKey, boolean json, boolean runs) {
         int i = index;
-        if (json && i < text.length() && text.charAt(i) == ';') {
-            return true;
-        }
         boolean run = false;
         while (runs && i < text.length() && isClosingDelimiter(text.charAt(i))) {
             i++;
             run = true;
         }
-        if (i == text.length() || Character.isWhitespace(text.charAt(i))) {
+        if (i == text.length() || text.charAt(i) == '\r' || text.charAt(i) == '\n') {
             return true;
         }
         char next = text.charAt(i);
-        return next == '&' && keyAt(text, i + 1, nextKey) || json && run && (next == '"' || next == '\\');
+        if (Character.isWhitespace(next)) {
+            return json || keyOrLineEndAfterSpaces(text, i, nextKey);
+        }
+        if (next == '&') {
+            return keyAt(text, i + 1, nextKey);
+        }
+        return json && run && (next == '"' || next == '\\' && i + 1 < text.length() && text.charAt(i + 1) == '"');
+    }
+
+    /* Whether, after at most 8 spaces or tabs from index, comes a key, the end of the text or of the line. */
+    private static boolean keyOrLineEndAfterSpaces(String text, int index, Matcher nextKey) {
+        int i = index;
+        while (i < text.length() && i - index < 8 && (text.charAt(i) == ' ' || text.charAt(i) == '\t')) {
+            i++;
+        }
+        return i == text.length() || text.charAt(i) == '\r' || text.charAt(i) == '\n' || keyAt(text, i, nextKey);
     }
 
     private static boolean keyAt(String text, int index, Matcher nextKey) {
@@ -397,8 +415,23 @@ public final class PersonalDataMask {
                 && nextKey.region(index, Math.min(text.length(), index + NEXT_KEY_SPAN)).lookingAt();
     }
 
-    private static boolean isCookie(String key) {
-        return key.regionMatches(true, 0, "cookie", 0, 6);
+    /*
+     * Whether the key is a cookie header, "Cookie" or "Set-Cookie", and not a longer key that ends in "cookie" or a
+     * JSON field: only the header holds a list of cookies whose names are not secret words.
+     */
+    private static boolean isCookieHeader(String text, int wordStart, String key) {
+        if (!key.regionMatches(true, 0, "cookie", 0, 6)) {
+            return false;
+        }
+        int keyStart = wordStart;
+        if (keyStart >= 4 && text.regionMatches(true, keyStart - 4, "set-", 0, 4)) {
+            keyStart -= 4;
+        }
+        return keyStart == 0 || !isKeyCharacter(text.charAt(keyStart - 1));
+    }
+
+    private static boolean isKeyCharacter(char character) {
+        return Character.isLetterOrDigit(character) || character == '_' || character == '-' || character == '.';
     }
 
     private static int lineEnd(String text, int start) {

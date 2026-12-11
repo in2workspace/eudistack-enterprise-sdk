@@ -23,8 +23,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 /** AC-06, AC-07, EC-08, EC-09, ES-02, NFR-2: the base patterns, the extra ones and their bounded cost. */
 class PersonalDataMaskTest {
 
-    /* A raw "&key=" inside a password: the shape the rule cannot tell from the next parameter. */
-    private static final Pattern RAW_NEXT_KEY = Pattern.compile("&[\\w.-]{1,64}\\s{0,8}[:=]");
+    /* A raw "&key=" or " key=" inside a password: the shape the rule cannot tell from the next parameter. */
+    private static final Pattern RAW_NEXT_KEY = Pattern.compile("[&\\s][\\w.-]{1,64}\\s{0,8}[:=]");
 
     static final String JWT = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlLXZhbHVl";
 
@@ -125,6 +125,12 @@ class PersonalDataMaskTest {
     // Longer than the 64 characters of RFC 5321: masked whole, not only its last 64 characters.
     static final String LONG_LOCAL_PART = "a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5";
 
+    /* Openings that close only at the end of the text, followed by text that does not end a value. */
+    private static String closedAtTheEnd(String opening, int size) {
+        int count = size / (opening.length() + 1);
+        return opening.repeat(count) + "}".repeat(count) + "x";
+    }
+
     static Stream<Arguments> hostileTexts() {
         int size = 64 * 1024;
         return Stream.of(
@@ -174,7 +180,14 @@ class PersonalDataMaskTest {
                 Arguments.of("quotes that do not end a value", "password=\"a\"b".repeat(size / 14)),
                 Arguments.of("structures that do not end a value", "password={a}b".repeat(size / 13)),
                 Arguments.of("encoded keys with a space", "%22password%22%3A%22 ".repeat(size / 21)),
-                Arguments.of("cookies", "Cookie: a=b; ".repeat(size / 13)));
+                Arguments.of("cookies", "Cookie: a=b; ".repeat(size / 13)),
+                // Structures, and quotes, that do not end a value and close far away: not walked again.
+                Arguments.of("open structures closed at the end", closedAtTheEnd("pin={ k=", size)),
+                Arguments.of("open lists closed at the end", closedAtTheEnd("pin=[ k=", size)),
+                Arguments.of("open structures of a password", closedAtTheEnd("password={ k=", size)),
+                Arguments.of("open structures before a tab", closedAtTheEnd("pin={\tk=", size)),
+                Arguments.of("open structures before a key", closedAtTheEnd("pin={&k=", size)),
+                Arguments.of("quotes that close after a space", "password=\"a\" b ".repeat(size / 16)));
     }
 
     // An address right after another one, or with "%40" inside its local part.
@@ -273,6 +286,37 @@ class PersonalDataMaskTest {
         assertThat(PersonalDataMask.apply(text.strip())).isEqualTo(expected.strip());
     }
 
+    // A pass phrase with spaces after ',' '}' ']' or after a closing quote or bracket, and a quote after a JSON key
+    // followed by ';': nothing of it is left. A space ends a value only before a key or the end of the line.
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '~', value = {
+        "password=Hola, mundo2026 user=bob                          | password=*** user=bob",
+        "{user=bob, password=Hola, mundo2026}                       | {user=bob, password=***",
+        "password=correct horse, battery staple                     | password=***",
+        "login failed password: G*?}@, LM4UO user=bob               | login failed password: *** user=bob",
+        "password=ab} cd; user=x                                    | password=*** user=x",
+        "password: \"Mi clave\" secreta user=bob                    | password: *** user=bob",
+        "password=[mi] clave secreta                                | password=***",
+        "{\"password\":[];YdXYZ,\"x\":1}                            | {\"password\":***",
+        "{\"password\": \"Mi clave\" , \"x\":1}                     | {\"password\": \"***\" , \"x\":1}",
+    })
+    void apply_passPhraseWithSpaces_leavesNothingOfIt(String text, String expected) {
+        // Act & Assert
+        assertThat(PersonalDataMask.apply(text.strip())).isEqualTo(expected.strip());
+    }
+
+    // Only the Cookie and Set-Cookie headers run to the end of the line, not a longer key or a JSON field.
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '~', value = {
+        "{\"cookie\":\"a=b\",\"user\":\"bob\"}                      | {\"cookie\":\"***\",\"user\":\"bob\"}",
+        "tracking_cookie=abc user=x                                 | tracking_cookie=*** user=x",
+        "headers: Set-Cookie: SESSION=abc; Path=/                   | headers: Set-Cookie: ***",
+    })
+    void apply_cookieKeyThatIsNotAHeader_masksOnlyItsValue(String text, String expected) {
+        // Act & Assert
+        assertThat(PersonalDataMask.apply(text.strip())).isEqualTo(expected.strip());
+    }
+
     // A cookie header is masked to the end of the line: the name of a session cookie, such as Spring's SESSION, does
     // not end in a secret word.
     @ParameterizedTest
@@ -285,20 +329,21 @@ class PersonalDataMaskTest {
         assertThat(PersonalDataMask.apply(text.strip())).isEqualTo(expected.strip());
     }
 
-    // The rule of the end of a value, checked with random passwords of printable ASCII in three contexts: a query
-    // (URL-encoded, as a client sends it), a Map.toString and a message. Nothing of the password is left but the
-    // mask, at most its quotes and a final ',' (", " cannot be told from a separator); the mask may take the rest of the line (a quote that is not closed), never less
-    // than the password. A raw password that holds "&key=" is left out: it cannot be told from the next
-    // parameter (the debt the rule accepts).
+    // The rule of the end of a value, checked with random passwords of printable ASCII and spaces in four contexts: a
+    // query URL-encoded, as a client sends it; a query in clear, as a server may log it; a Map.toString; and a
+    // message. Nothing of the password is left but the mask, at most its quotes, a final ',' (", " cannot be told from
+    // a separator) and white space; the mask may take the rest of the line, never less than the password. A password
+    // in clear that holds "&key=" or " key=" is left out: it cannot be told from the next parameter (the debt the
+    // rule accepts).
     @ParameterizedTest
-    @ValueSource(strings = {"query", "map", "message"})
+    @ValueSource(strings = {"query", "rawQuery", "map", "message"})
     void apply_randomPasswords_leaveNothingOfThem(String context) {
         // Arrange
         Random random = new Random(379);
         for (int run = 0; run < 20_000; run++) {
             char[] characters = new char[8 + random.nextInt(25)];
             for (int i = 0; i < characters.length; i++) {
-                characters[i] = (char) (0x21 + random.nextInt(0x7f - 0x21));
+                characters[i] = (char) (0x20 + random.nextInt(0x7f - 0x20));
             }
             String password = new String(characters);
             if (!context.equals("query") && RAW_NEXT_KEY.matcher(password).find()) {
@@ -311,6 +356,11 @@ class PersonalDataMaskTest {
                 case "query" -> {
                     prefix = "GET /login?user=bob&password=";
                     value = URLEncoder.encode(password, StandardCharsets.UTF_8);
+                    suffix = "&x=1";
+                }
+                case "rawQuery" -> {
+                    prefix = "GET /login?user=bob&password=";
+                    value = password;
                     suffix = "&x=1";
                 }
                 case "map" -> {
@@ -334,8 +384,9 @@ class PersonalDataMaskTest {
             if (left.endsWith(suffix)) {
                 left = left.substring(0, left.length() - suffix.length());
             }
-            // The quotes of a quoted value, also escaped (\"), and a final ',': never 3 characters of the password.
-            assertThat(left.replace(PersonalDataMask.MASK, "")).as(password).matches("(?:\\\\?[\"']){0,2},?");
+            // The quotes of a quoted value, also escaped (\"), a final ',' and white space: nothing else.
+            assertThat(left.replace(PersonalDataMask.MASK, "").replaceAll("\\s", "")).as(password)
+                    .matches("(?:\\\\?[\"']){0,2},?");
         }
     }
 
@@ -437,7 +488,8 @@ class PersonalDataMaskTest {
         "password=\"abc                                 | password=\"***",
         "{\"password\":[\"s3cr3t\",\"two\"]} after         | {\"password\":***} after",
         "password={\"v\":\"s3cr3t\"} after=1               | password=*** after=1",
-        "password=[a, b] next                          | password=*** next",
+        "password=[a, b] next                          | password=***",
+        "password=[a, b] next=1                        | password=*** next=1",
         "{\"secret\":{\"a\":{\"b\":1},\"c\":\"s3\"},\"u\":1}   | {\"secret\":***,\"u\":1}",
         "{\\\"password\\\":\\\"ab\\\\c\\\"} tail         | {\\\"password\\\":\\\"***\\\"} tail",
     })
