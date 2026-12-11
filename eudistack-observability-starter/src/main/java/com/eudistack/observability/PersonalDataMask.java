@@ -67,8 +67,11 @@ public final class PersonalDataMask {
      * URL-encoded, %3A or %3D), then the value (group 2):
      * - quoted with escaped quotes (JSON inside a message), quoted with any number of escapes inside, or single-quoted;
      *   a quote that is not closed runs to the end of the text, which is what a cut or a broken line leaves;
-     * - quoted with a URL-encoded quote, as the pre-authorized code inside a URL-encoded credential_offer (review
-     *   EUD-379 round 4, W15), up to the next encoded quote, a white space, a '&' or the end of the text;
+     * - quoted with a URL-encoded quote, only when the key was closed with one too: URL-encoded JSON, as the
+     *   pre-authorized code inside a credential_offer (review EUD-379 round 4, W15). The end is found in Java
+     *   (encodedQuotedEnd): the same quote, not after an encoded backslash, and followed by a delimiter; otherwise the
+     *   value runs as an unquoted one. "key=%22..." without an encoded quote on the key is an unquoted value, masked
+     *   up to the next '&' (round 5, B10);
      * - the opening '[' or '{' of a structure, masked up to its closing bracket (structureEnd);
      * - the first character of an unquoted value, which runs up to the end of the line, a delimiter (& , } ]) or the
      *   next "key=" or "key:" (unquotedEnd): it takes spaces and ';' with it, as it is safer to mask the rest of the
@@ -80,11 +83,11 @@ public final class PersonalDataMask {
      * of word characters. A secret word at the end of a key of any length is masked.
      */
     private static final Pattern SECRET_BY_KEY = Pattern.compile("(?i)(" + SECRET_WORD
-            + "\\b(?:\\\\?[\"']|%2[27])?\\s{0,8}(?:[:=]|%3[ad])\\s{0,8})"
-            + "(\\\\\"(?:[^\"\\\\]++|\\\\(?!\")[\\s\\S]?)*+(?:\\\\\"|\\z)"
+            + "\\b(?:\\\\?[\"']|(?<keyQuote>%2[27]))?\\s{0,8}(?:[:=]|%3[ad])\\s{0,8})"
+            + "(?<value>\\\\\"(?:[^\"\\\\]++|\\\\(?!\")[\\s\\S]?)*+(?:\\\\\"|\\z)"
             + "|\"[^\"\\\\]*+(?:\\\\[\\s\\S]?[^\"\\\\]*+)*+(?:\"|\\z)"
             + "|'[^'\\\\]*+(?:\\\\[\\s\\S]?[^'\\\\]*+)*+(?:'|\\z)"
-            + "|%2[27](?:[^%\\s&]++|%(?!2[27]))*+(?:%2[27])?"
+            + "|%2[27]"
             + "|[\\[{]"
             + "|[^\\s\"'&,}\\]])");
 
@@ -177,7 +180,9 @@ public final class PersonalDataMask {
 
     /** Whether a key names a secret, whose whole value is masked whatever it holds. */
     public static boolean isSecretKey(String key) {
-        return key != null && SECRET_KEY_NAME.matcher(key).find();
+        // Only the tail can hold the secret word, whose longest form has 22 characters: the cost does not grow with
+        // the key (review round 5, W16).
+        return key != null && SECRET_KEY_NAME.matcher(key).region(Math.max(0, key.length() - 32), key.length()).find();
     }
 
     /** Sets the extra patterns; already compiled and validated by {@link MaskProperties}. */
@@ -195,15 +200,21 @@ public final class PersonalDataMask {
             if (result == null) {
                 result = new StringBuilder(text.length());
             }
-            String value = match.group(2);
-            int valueStart = match.start(2);
-            int valueEnd = match.end(2);
+            String value = match.group("value");
+            int valueStart = match.start("value");
+            int valueEnd = match.end("value");
             String masked;
             if (value.startsWith("\\\"")) {
                 masked = value.length() > 3 && value.endsWith("\\\"") ? "\\\"" + MASK + "\\\"" : "\\\"" + MASK;
-            } else if (value.length() >= 3 && (value.startsWith("%22") || value.startsWith("%27"))) {
-                String quote = value.substring(0, 3);
-                masked = value.length() >= 6 && value.endsWith(quote) ? quote + MASK + quote : quote + MASK;
+            } else if (value.length() == 3 && value.charAt(0) == '%') {
+                if (match.group("keyQuote") != null) {
+                    valueEnd = encodedQuotedEnd(text, valueStart, value);
+                    masked = valueEnd >= valueStart + 6 && text.regionMatches(valueEnd - 3, value, 0, 3)
+                            ? value + MASK + value : value + MASK;
+                } else {
+                    masked = MASK;
+                    valueEnd = unquotedEnd(text, valueStart, nextKey);
+                }
             } else if (value.charAt(0) == '"' || value.charAt(0) == '\'') {
                 char quote = value.charAt(0);
                 boolean closed = value.length() > 1 && value.charAt(value.length() - 1) == quote
@@ -257,6 +268,38 @@ public final class PersonalDataMask {
             } else if ((character == ']' || character == '}') && --depth == 0) {
                 return i + 1;
             }
+        }
+        return text.length();
+    }
+
+    /*
+     * The end of a value in URL-encoded quotes, at start: after the same quote, when it is not escaped by an encoded
+     * backslash (%5C) and a delimiter follows it (the end, a white space, '&', or an encoded ',' '}' ']'); a quote
+     * followed by anything else is part of the value. Without such a quote, the value runs to the first white space or
+     * '&', or to the end of the text.
+     */
+    private static int encodedQuotedEnd(String text, int start, String quote) {
+        int i = start + 3;
+        while (i < text.length()) {
+            char character = text.charAt(i);
+            if (Character.isWhitespace(character) || character == '&') {
+                return i;
+            }
+            if (text.regionMatches(true, i, "%5C", 0, 3)) {
+                i += i + 3 < text.length() && text.charAt(i + 3) == '%' ? 6 : 4;
+                continue;
+            }
+            if (text.regionMatches(true, i, quote, 0, 3)) {
+                int after = i + 3;
+                if (after >= text.length() || Character.isWhitespace(text.charAt(after)) || text.charAt(after) == '&'
+                        || text.regionMatches(true, after, "%2C", 0, 3) || text.regionMatches(true, after, "%7D", 0, 3)
+                        || text.regionMatches(true, after, "%5D", 0, 3)) {
+                    return after;
+                }
+                i = after;
+                continue;
+            }
+            i++;
         }
         return text.length();
     }

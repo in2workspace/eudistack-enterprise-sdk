@@ -157,7 +157,10 @@ class PersonalDataMaskTest {
                 Arguments.of("encoded at signs in one run", "a%40".repeat(size / 4)),
                 Arguments.of("encoded at signs before labels", "%40a.".repeat(size / 5)),
                 Arguments.of("at signs one after another", "a@".repeat(size / 2)),
-                Arguments.of("encoded quotes after a key", "pre-authorized_code%22%3A%22".repeat(size / 30)));
+                Arguments.of("encoded quotes after a key", "pre-authorized_code%22%3A%22".repeat(size / 30)),
+                // Review round 5: an encoded value with quotes that do not end it, and escaped quotes.
+                Arguments.of("encoded quotes inside a value", "%22password%22%3A%22" + "a%22b".repeat(size / 5)),
+                Arguments.of("encoded escaped quotes", "%22password%22%3A%22" + "%5C%22".repeat(size / 6)));
     }
 
     // Review round 4, B9: an address right after another one, or with "%40" inside, was left in clear.
@@ -192,11 +195,41 @@ class PersonalDataMaskTest {
                 .startsWith("openid-credential-offer://?credential_offer=%7B%22credential_issuer%22");
     }
 
-    @Test
-    void apply_valueInEncodedQuotes_masksOnlyTheValue() {
+    // Review round 5, B10: a value that only opens with an encoded quote, or whose encoded quote is not the end, was
+    // cut at the first encoded quote of either kind and its end went out in clear.
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+        "GET /login?password=%22it%27s-secret%22                | GET /login?password=***",
+        "GET /login?user=juan&password=%27abc%27def&x=1        | GET /login?user=juan&password=***&x=1",
+        "GET /login?pin=%221%222345                             | GET /login?pin=***",
+        "password%3D%22a%5C%22bc%22                             | password%3D***",
+        "password%3D%27abc%22def%27                             | password%3D***",
+        "token=%22abc%22def                                     | token=***",
+        "%7B%22password%22%3A%22it%27s%22%7D                    | %7B%22password%22%3A%22***%22%7D",
+        "%7B%22password%22%3A%22a%5C%22b%22%7D                  | %7B%22password%22%3A%22***%22%7D",
+        "%7B%22password%22%3A%22abc%22def                       | %7B%22password%22%3A%22***",
+        "%7B%22password%22%3A%22abc%22def%22%2C%22x%22%3A1%7D   | %7B%22password%22%3A%22***%22%2C%22x%22%3A1%7D",
+    })
+    void apply_valueInEncodedQuotes_leavesNothingOfIt(String text, String expected) {
         // Act & Assert
-        assertThat(PersonalDataMask.apply("pre-authorized_code%22%3A%22abc%22%2C%22x%22"))
-                .isEqualTo("pre-authorized_code%22%3A%22***%22%2C%22x%22");
+        assertThat(PersonalDataMask.apply(text.strip())).isEqualTo(expected.strip());
+    }
+
+    // The branch of W15 itself: URL-encoded JSON whose key is quoted, without the key of the URN in front of it.
+    @Test
+    void apply_encodedJsonOfAnOffer_masksEachValueAndKeepsTheRest() {
+        // Arrange
+        String offer = "credential_offer=%7B%22grants%22%3A%7B%22pre-authorized_code%22%3A%22SplxlOBeZQQYbYS6WxSbIA"
+                + "%22%2C%22tx_code%22%3A%22493536%22%7D%2C%22credential_issuer%22%3A%22https%3A%2F%2Fissuer.example"
+                + "%22%7D";
+
+        // Act
+        String masked = PersonalDataMask.apply(offer);
+
+        // Assert
+        assertThat(masked).isEqualTo("credential_offer=%7B%22grants%22%3A%7B%22pre-authorized_code%22%3A%22***"
+                + "%22%2C%22tx_code%22%3A%22***%22%7D%2C%22credential_issuer%22%3A%22https%3A%2F%2Fissuer.example"
+                + "%22%7D");
     }
 
     @Test
@@ -391,6 +424,22 @@ class PersonalDataMaskTest {
     void apply_secretKey_masksTheWholeValue(String key, String value) {
         // Act & Assert
         assertThat(PersonalDataMask.apply(key, value)).isEqualTo(PersonalDataMask.MASK);
+    }
+
+    @Test
+    void isSecretKey_keyOfOneMebibyte_endsQuickly() {
+        // Arrange: review round 5, W16; a key is not cut at MAX_LENGTH.
+        String key = "a".repeat(1024 * 1024) + "_token";
+        PersonalDataMask.isSecretKey(key);
+
+        // Act
+        long start = System.nanoTime();
+        boolean secret = PersonalDataMask.isSecretKey(key);
+        long millis = (System.nanoTime() - start) / 1_000_000;
+
+        // Assert
+        assertThat(secret).isTrue();
+        assertThat(millis).isLessThan(20);
     }
 
     @Test
