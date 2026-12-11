@@ -152,7 +152,51 @@ class PersonalDataMaskTest {
                 Arguments.of("word characters with underscores", "a_".repeat(size / 2)),
                 Arguments.of("percent signs in a local part", "a%".repeat(size / 2)),
                 Arguments.of("secret words without a separator", "password".repeat(size / 8)),
-                Arguments.of("e-mail starts in one run", "a.a@".repeat(size / 4)));
+                Arguments.of("e-mail starts in one run", "a.a@".repeat(size / 4)),
+                // Review round 4: the e-mail scan starts at every '@' and "%40".
+                Arguments.of("encoded at signs in one run", "a%40".repeat(size / 4)),
+                Arguments.of("encoded at signs before labels", "%40a.".repeat(size / 5)),
+                Arguments.of("at signs one after another", "a@".repeat(size / 2)),
+                Arguments.of("encoded quotes after a key", "pre-authorized_code%22%3A%22".repeat(size / 30)));
+    }
+
+    // Review round 4, B9: an address right after another one, or with "%40" inside, was left in clear.
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+        "ab%40cd@x.com                 | ***",
+        "a%40b.com%2Cc%40d.com         | ******",
+        "mail=a@b.es%0Ac@d.es          | mail=******",
+        "a@b.es.c@d.es                 | ******",
+        "to a@b.co, c@d.org            | to ***, ***",
+        "x@y.com9                      | ***9",
+        "user@localhost ok             | user@localhost ok",
+    })
+    void apply_emailsTogetherOrEncoded_masksEachOne(String text, String expected) {
+        // Act & Assert
+        assertThat(PersonalDataMask.apply(text.strip())).isEqualTo(expected.strip());
+    }
+
+    // Review round 4, W15: SEC-23, the pre-authorized code never goes to a log, also inside a URL-encoded offer.
+    @Test
+    void apply_preAuthorizedCodeInAnEncodedCredentialOffer_isMasked() {
+        // Arrange
+        String offer = "openid-credential-offer://?credential_offer=%7B%22credential_issuer%22%3A%22https%3A%2F%2F"
+                + "issuer.example%22%2C%22grants%22%3A%7B%22urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3A"
+                + "pre-authorized_code%22%3A%7B%22pre-authorized_code%22%3A%22SplxlOBeZQQYbYS6WxSbIA%22%7D%7D%7D";
+
+        // Act
+        String masked = PersonalDataMask.apply(offer);
+
+        // Assert
+        assertThat(masked).doesNotContain("SplxlOBeZQQYbYS6WxSbIA").doesNotContain("Splx")
+                .startsWith("openid-credential-offer://?credential_offer=%7B%22credential_issuer%22");
+    }
+
+    @Test
+    void apply_valueInEncodedQuotes_masksOnlyTheValue() {
+        // Act & Assert
+        assertThat(PersonalDataMask.apply("pre-authorized_code%22%3A%22abc%22%2C%22x%22"))
+                .isEqualTo("pre-authorized_code%22%3A%22***%22%2C%22x%22");
     }
 
     @Test

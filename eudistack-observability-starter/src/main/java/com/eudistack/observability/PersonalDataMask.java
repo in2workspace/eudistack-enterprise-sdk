@@ -62,10 +62,12 @@ public final class PersonalDataMask {
             "(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]*+(?:\\.[A-Za-z0-9_-]*+){1,4}(?:~[A-Za-z0-9._-]*+)*+");
 
     /*
-     * Key, then an optional closing quote (also escaped, \"), then ':' or '=' (also URL-encoded, %3A or %3D), then the
-     * value (group 2):
+     * Key, then an optional closing quote (also escaped, \", or URL-encoded, %22 or %27), then ':' or '=' (also
+     * URL-encoded, %3A or %3D), then the value (group 2):
      * - quoted with escaped quotes (JSON inside a message), quoted with any number of escapes inside, or single-quoted;
      *   a quote that is not closed runs to the end of the text, which is what a cut or a broken line leaves;
+     * - quoted with a URL-encoded quote, as the pre-authorized code inside a URL-encoded credential_offer (review
+     *   EUD-379 round 4, W15), up to the next encoded quote, a white space, a '&' or the end of the text;
      * - the opening '[' or '{' of a structure, masked up to its closing bracket (structureEnd);
      * - the first character of an unquoted value, which runs up to the end of the line, a delimiter (& , } ]) or the
      *   next "key=" or "key:" (unquotedEnd): it takes spaces and ';' with it, as it is safer to mask the rest of the
@@ -77,10 +79,11 @@ public final class PersonalDataMask {
      * of word characters. A secret word at the end of a key of any length is masked.
      */
     private static final Pattern SECRET_BY_KEY = Pattern.compile("(?i)(" + SECRET_WORD
-            + "\\b(?:\\\\?[\"'])?\\s{0,8}(?:[:=]|%3[ad])\\s{0,8})"
+            + "\\b(?:\\\\?[\"']|%2[27])?\\s{0,8}(?:[:=]|%3[ad])\\s{0,8})"
             + "(\\\\\"(?:[^\"\\\\]++|\\\\(?!\")[\\s\\S]?)*+(?:\\\\\"|\\z)"
             + "|\"[^\"\\\\]*+(?:\\\\[\\s\\S]?[^\"\\\\]*+)*+(?:\"|\\z)"
             + "|'[^'\\\\]*+(?:\\\\[\\s\\S]?[^'\\\\]*+)*+(?:'|\\z)"
+            + "|%2[27](?:[^%\\s&]++|%(?!2[27]))*+(?:%2[27])?"
             + "|[\\[{]"
             + "|[^\\s\"'&,}\\]])");
 
@@ -93,14 +96,9 @@ public final class PersonalDataMask {
     /* The characters of a word the cut does not split: those of a JWT, a credential, an e-mail and a DNI or NIE. */
     private static final String WORD_SYMBOLS = "._%+@~/=-";
 
-    /*
-     * The local part starts once per run of its characters (the look-behind) and is read whole, without giving back
-     * (possessive): a long run without '@' costs its length once, not once per character. '%' is part of it unless it
-     * starts the "%40" of a URL-encoded '@'. The domain has at most 10 labels of at most 63 characters (RFC 5321),
-     * each read whole; only the number of labels is tried again, to leave the last one as the top-level domain.
-     */
-    private static final Pattern EMAIL = Pattern.compile("(?i)(?<![a-z0-9._%+-])(?:[a-z0-9._+-]|%(?!40))++(?:@|%40)"
-            + "[a-z0-9-]{1,63}+(?:\\.[a-z0-9-]{1,63}+){0,9}\\.[a-z]{2,63}+");
+    /* E-mail limits of RFC 5321: at most 10 labels before the top-level domain, at most 63 characters each. */
+    private static final int MAX_LABELS = 11;
+    private static final int MAX_LABEL_LENGTH = 63;
 
     private static final Pattern NIE = Pattern.compile("(?i)\\b[XYZ]-?\\d{7}-?[A-HJ-NP-TV-Z]\\b");
 
@@ -152,7 +150,7 @@ public final class PersonalDataMask {
         String masked = replace(AUTHORIZATION_SCHEME, text, match -> match.group(1) + match.group(2) + MASK);
         masked = replace(JWT, masked, match -> MASK);
         masked = maskSecretsByKey(masked);
-        masked = replace(EMAIL, masked, match -> MASK);
+        masked = maskEmails(masked);
         masked = replace(NIE, masked, match -> MASK);
         masked = replace(DNI, masked, match -> MASK);
         masked = replace(COLEGIADO, masked, match -> MASK);
@@ -202,6 +200,9 @@ public final class PersonalDataMask {
             String masked;
             if (value.startsWith("\\\"")) {
                 masked = value.length() > 3 && value.endsWith("\\\"") ? "\\\"" + MASK + "\\\"" : "\\\"" + MASK;
+            } else if (value.length() >= 3 && (value.startsWith("%22") || value.startsWith("%27"))) {
+                String quote = value.substring(0, 3);
+                masked = value.length() >= 6 && value.endsWith(quote) ? quote + MASK + quote : quote + MASK;
             } else if (value.charAt(0) == '"' || value.charAt(0) == '\'') {
                 char quote = value.charAt(0);
                 boolean closed = value.length() > 1 && value.charAt(value.length() - 1) == quote
@@ -275,6 +276,99 @@ public final class PersonalDataMask {
         }
         while (end > start + 1 && Character.isWhitespace(text.charAt(end - 1))) {
             end--;
+        }
+        return end;
+    }
+
+    /*
+     * E-mail addresses, also with a URL-encoded '@' (%40). Not a pattern: a pattern that starts once per run of
+     * local-part characters misses an address right after another one, or one with "%40" inside its local part
+     * (review EUD-379 round 4, B9), and one that starts anywhere reads the run again at every start.
+     * One pass finds each '@' or "%40"; the local part is the run of local-part characters before it, back to the
+     * end of the previous address (a "%2C" or "%0A" between two addresses goes with the second one); the domain is
+     * read forward, at most 11 labels, and ends at its last top-level domain of at least two letters. Each '@' costs
+     * at most the length of the domain it reads, so a text costs its length.
+     */
+    private static String maskEmails(String text) {
+        StringBuilder result = null;
+        int copied = 0;
+        int runStart = 0;
+        int i = 0;
+        while (i < text.length()) {
+            char character = text.charAt(i);
+            int at = character == '@' ? 1 : text.startsWith("%40", i) ? 3 : 0;
+            if (at > 0) {
+                int localStart = Math.max(runStart, copied);
+                int domainEnd = localStart < i ? domainEnd(text, i + at) : -1;
+                if (domainEnd > 0) {
+                    if (result == null) {
+                        result = new StringBuilder(text.length());
+                    }
+                    result.append(text, copied, localStart).append(MASK);
+                    copied = domainEnd;
+                    runStart = domainEnd;
+                    i = domainEnd;
+                    continue;
+                }
+                // Not an address: the '@' ends the run; a "%40" is part of a longer local part, as in ab%40cd@x.com.
+                if (at == 1) {
+                    runStart = i + 1;
+                }
+                i += at;
+                continue;
+            }
+            if (!isLocalPartCharacter(character)) {
+                runStart = i + 1;
+            }
+            i++;
+        }
+        if (result == null) {
+            return text;
+        }
+        return result.append(text, copied, text.length()).toString();
+    }
+
+    private static boolean isLocalPartCharacter(char character) {
+        return isAsciiLetterOrDigit(character) || "._%+-".indexOf(character) >= 0;
+    }
+
+    private static boolean isAsciiLetterOrDigit(char character) {
+        return character < 128 && Character.isLetterOrDigit(character);
+    }
+
+    private static boolean isAsciiLetter(char character) {
+        return character < 128 && Character.isLetter(character);
+    }
+
+    /*
+     * The end of the domain that starts at start, or -1: labels of letters, digits and '-' split by '.', the last one
+     * used being the top-level domain, whose leading letters (at least two) end the address.
+     */
+    private static int domainEnd(String text, int start) {
+        int end = -1;
+        int labelStart = start;
+        for (int labels = 0; labels < MAX_LABELS && labelStart < text.length(); labels++) {
+            int labelEnd = labelStart;
+            while (labelEnd < text.length() && labelEnd - labelStart < MAX_LABEL_LENGTH
+                    && (isAsciiLetterOrDigit(text.charAt(labelEnd)) || text.charAt(labelEnd) == '-')) {
+                labelEnd++;
+            }
+            if (labelEnd == labelStart) {
+                break;
+            }
+            if (labels > 0) {
+                int letters = labelStart;
+                while (letters < labelEnd && isAsciiLetter(text.charAt(letters))) {
+                    letters++;
+                }
+                if (letters - labelStart >= 2) {
+                    end = letters;
+                }
+            }
+            if (labelEnd >= text.length() || text.charAt(labelEnd) != '.') {
+                break;
+            }
+            labelStart = labelEnd + 1;
         }
         return end;
     }
