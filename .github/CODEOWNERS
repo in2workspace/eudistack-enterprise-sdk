@@ -1,5 +1,9 @@
 * @in2workspace/kizunareviewers
 
+# Accepted vulnerabilities (SEC-29): a pull request cannot silence Trivy without the owner of the gate. Like the
+# license rules below, it must stay after the catch-all.
+/config/trivy/.trivyignore          @in2workspace/devops-lead
+
 # License gate (EUD-220). These rules MUST stay at the end of the file:
 # GitHub applies the LAST matching pattern, so a catch-all below them would
 # silently cancel them. Since the shared canonical policy was dropped, this is
