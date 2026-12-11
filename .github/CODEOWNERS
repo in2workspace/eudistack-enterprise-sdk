@@ -17,6 +17,12 @@
 /trivy.yaml                         @in2workspace/devops-lead
 /trivy.yml                          @in2workspace/devops-lead
 /.github/dependabot.yml             @in2workspace/devops-lead
+# What decides the locking and the versions: a module script, the build logic or the catalogue could turn the strict
+# locking off or move a version with the build still green.
+/settings.gradle.kts                @in2workspace/devops-lead
+/build-logic/                       @in2workspace/devops-lead
+/*/build.gradle.kts                 @in2workspace/devops-lead
+/gradle/libs.versions.toml          @in2workspace/devops-lead
 
 # License gate (EUD-220). These rules MUST stay at the end of the file:
 # GitHub applies the LAST matching pattern, so a catch-all below them would
