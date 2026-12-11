@@ -37,7 +37,7 @@ public final class PersonalDataMask {
     public static final String CUT = "...[cut]";
 
     /*
-     * The names of a key whose value is a secret: alone, or at the end of a longer key of at most 48 characters.
+     * The names of a key whose value is a secret: alone, or at the end of a longer key.
      * Besides the generic ones, those of OID4VCI and OAuth that carry a secret or a value bound to one: the
      * pre-authorized code, the authorization code, the PKCE verifier and the c_nonce; and the session: cookie and
      * session id. A key named just "code" is not one: it is also the code of an error or of a country.
@@ -47,7 +47,8 @@ public final class PersonalDataMask {
             + "|pre[_-]?authori[sz]ed[_-]?code|(?:authori[sz]ation|auth)[_-]?code|code[_-]?verifier|c[_-]?nonce"
             + "|cookie|session[_-]?id)";
 
-    private static final Pattern SECRET_KEY_NAME = Pattern.compile("(?i)[\\w.-]{0,48}?" + SECRET_WORD);
+    /* A key that ends in a secret word, whatever its length: the same rule as a key in the text (review round 4, N14). */
+    private static final Pattern SECRET_KEY_NAME = Pattern.compile("(?i)" + SECRET_WORD + "$");
 
     private static final Pattern AUTHORIZATION_SCHEME =
             Pattern.compile("(?i)\\b(Bearer|Basic|DPoP)(\\s++)[A-Za-z0-9._~+/=-]++");
@@ -176,7 +177,7 @@ public final class PersonalDataMask {
 
     /** Whether a key names a secret, whose whole value is masked whatever it holds. */
     public static boolean isSecretKey(String key) {
-        return key != null && SECRET_KEY_NAME.matcher(key).matches();
+        return key != null && SECRET_KEY_NAME.matcher(key).find();
     }
 
     /** Sets the extra patterns; already compiled and validated by {@link MaskProperties}. */

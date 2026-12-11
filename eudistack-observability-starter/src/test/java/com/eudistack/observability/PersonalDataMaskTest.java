@@ -394,6 +394,13 @@ class PersonalDataMaskTest {
     }
 
     @Test
+    void isSecretKey_keyLongerThan48CharactersEndingInASecretWord_isSecret() {
+        // Act & Assert: review round 4, N14, the JSON and the MDC follow the text.
+        assertThat(PersonalDataMask.isSecretKey("x".repeat(50) + "_token")).isTrue();
+        assertThat(PersonalDataMask.apply("x".repeat(50) + "_token", "abc")).isEqualTo(PersonalDataMask.MASK);
+    }
+
+    @Test
     void apply_otherKey_masksTheValueAsText() {
         // Act & Assert
         assertThat(PersonalDataMask.apply("user", "x@y.es")).isEqualTo(PersonalDataMask.MASK);
