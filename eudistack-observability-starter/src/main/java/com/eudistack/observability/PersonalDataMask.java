@@ -47,7 +47,7 @@ public final class PersonalDataMask {
             + "|pre[_-]?authori[sz]ed[_-]?code|(?:authori[sz]ation|auth)[_-]?code|code[_-]?verifier|c[_-]?nonce"
             + "|cookie|session[_-]?id)";
 
-    /* A key that ends in a secret word, whatever its length: the same rule as a key in the text (review round 4, N14). */
+    /* A key that ends in a secret word, whatever its length: the same rule as a key in the text. */
     private static final Pattern SECRET_KEY_NAME = Pattern.compile("(?i)" + SECRET_WORD + "$");
 
     private static final Pattern AUTHORIZATION_SCHEME =
@@ -68,10 +68,10 @@ public final class PersonalDataMask {
      * - quoted with escaped quotes (JSON inside a message), quoted with any number of escapes inside, or single-quoted;
      *   a quote that is not closed runs to the end of the text, which is what a cut or a broken line leaves;
      * - quoted with a URL-encoded quote, only when the key was closed with one too: URL-encoded JSON, as the
-     *   pre-authorized code inside a credential_offer (review EUD-379 round 4, W15). The end is found in Java
+     *   pre-authorized code inside a credential_offer. The end is found in Java
      *   (encodedQuotedEnd): the same quote, not after an encoded backslash, and followed by a delimiter; otherwise the
      *   value runs as an unquoted one. "key=%22..." without an encoded quote on the key is an unquoted value, masked
-     *   up to the next '&' (round 5, B10);
+     *   up to the next '&';
      * - the opening '[' or '{' of a structure, masked up to its closing bracket (structureEnd);
      * - the first character of an unquoted value, which runs up to the end of the line, a delimiter (& , } ]) or the
      *   next "key=" or "key:" (unquotedEnd): it takes spaces and ';' with it, as it is safer to mask the rest of the
@@ -132,7 +132,7 @@ public final class PersonalDataMask {
     }
 
     /*
-     * Masking after the cut would leave the prefix of a value that the cut splits (review EUD-379 W3). The cut goes
+     * Masking after the cut would leave the prefix of a value that the cut splits. The cut goes
      * back to the start of the word it falls in; a value by key that it splits is masked to the end of the text.
      */
     private static int cutPoint(String text) {
@@ -180,8 +180,8 @@ public final class PersonalDataMask {
 
     /** Whether a key names a secret, whose whole value is masked whatever it holds. */
     public static boolean isSecretKey(String key) {
-        // Only the tail can hold the secret word, whose longest form has 22 characters: the cost does not grow with
-        // the key (review round 5, W16).
+        // Only the tail can hold the secret word, whose longest form has 19 characters: the cost does not grow with
+        // the key.
         return key != null && SECRET_KEY_NAME.matcher(key).region(Math.max(0, key.length() - 32), key.length()).find();
     }
 
@@ -275,14 +275,14 @@ public final class PersonalDataMask {
     /*
      * The end of a value in URL-encoded quotes, at start: after the same quote, when it is not escaped by an encoded
      * backslash (%5C) and a delimiter follows it (the end, a white space, '&', or an encoded ',' '}' ']'); a quote
-     * followed by anything else is part of the value. Without such a quote, the value runs to the first white space or
-     * '&', or to the end of the text.
+     * followed by anything else is part of the value. Without such a quote, the value runs to the end of the line: a
+     * raw space or '&' inside it does not end it either.
      */
     private static int encodedQuotedEnd(String text, int start, String quote) {
         int i = start + 3;
         while (i < text.length()) {
             char character = text.charAt(i);
-            if (Character.isWhitespace(character) || character == '&') {
+            if (character == '\r' || character == '\n') {
                 return i;
             }
             if (text.regionMatches(true, i, "%5C", 0, 3)) {
@@ -304,12 +304,20 @@ public final class PersonalDataMask {
         return text.length();
     }
 
-    /* The end of an unquoted value: the end of the line, a delimiter, or the white space before the next key. */
+    /*
+     * The end of an unquoted value: the end of the line, a '&', the white space before the next key, or a ',' '}' or
+     * ']' that closes it, that is, followed by the end of the text, a white space, a '&' or another of them. A quote
+     * never ends it, and a ',' '}' or ']' inside it does not either: "it's-secret" or "ab,cd" is one password, and
+     * masking more than the value is acceptable where leaving its end is not.
+     */
     private static int unquotedEnd(String text, int start, Matcher nextKey) {
         int end = start + 1;
         while (end < text.length()) {
             char character = text.charAt(end);
-            if ("\r\n\"'&,}]".indexOf(character) >= 0) {
+            if (character == '\r' || character == '\n' || character == '&') {
+                break;
+            }
+            if (isClosingDelimiter(character) && (end + 1 == text.length() || closesAValue(text.charAt(end + 1)))) {
                 break;
             }
             if (Character.isWhitespace(character) && end + 1 < text.length()
@@ -326,8 +334,8 @@ public final class PersonalDataMask {
 
     /*
      * E-mail addresses, also with a URL-encoded '@' (%40). Not a pattern: a pattern that starts once per run of
-     * local-part characters misses an address right after another one, or one with "%40" inside its local part
-     * (review EUD-379 round 4, B9), and one that starts anywhere reads the run again at every start.
+     * local-part characters misses an address right after another one, or one with "%40" inside its local
+     * part, and one that starts anywhere reads the run again at every start.
      * One pass finds each '@' or "%40"; the local part is the run of local-part characters before it, back to the
      * end of the previous address (a "%2C" or "%0A" between two addresses goes with the second one); the domain is
      * read forward, at most 11 labels, and ends at its last top-level domain of at least two letters. Each '@' costs
@@ -415,6 +423,14 @@ public final class PersonalDataMask {
             labelStart = labelEnd + 1;
         }
         return end;
+    }
+
+    private static boolean isClosingDelimiter(char character) {
+        return character == ',' || character == '}' || character == ']';
+    }
+
+    private static boolean closesAValue(char next) {
+        return Character.isWhitespace(next) || next == '&' || isClosingDelimiter(next);
     }
 
     private static String replace(Pattern pattern, String text, Function<Matcher, String> replacement) {
