@@ -305,28 +305,65 @@ class PersonalDataMaskTest {
         assertThat(PersonalDataMask.apply(text.strip())).isEqualTo(expected.strip());
     }
 
-    // Only the Cookie and Set-Cookie headers run to the end of the line, not a longer key or a JSON field.
+    // A JSON field named cookie ends at its closing quote: the rest of the object stays.
     @ParameterizedTest
     @CsvSource(delimiter = '|', quoteCharacter = '~', value = {
         "{\"cookie\":\"a=b\",\"user\":\"bob\"}                      | {\"cookie\":\"***\",\"user\":\"bob\"}",
-        "tracking_cookie=abc user=x                                 | tracking_cookie=*** user=x",
-        "headers: Set-Cookie: SESSION=abc; Path=/                   | headers: Set-Cookie: ***",
+        "{\"X-Cookie\":\"a=1; SESSION=x1\",\"user\":\"bob\"}        | {\"X-Cookie\":\"***\",\"user\":\"bob\"}",
+        "q=%7B%22cookie%22%3A%22a%3D1%3B%20SESSION%3Ds%22%2C%22user%22%3A%22bob%22%7D x=1"
+            + " | q=%7B%22cookie%22%3A%22***%22%2C%22user%22%3A%22bob%22%7D x=1",
+        "q=%7B%22X-Cookie%22%3A%22a%3D1%3B%20SESSION%3Ds%22%2C%22user%22%3A%22bob%22%7D"
+            + " | q=%7B%22X-Cookie%22%3A%22***%22%2C%22user%22%3A%22bob%22%7D",
     })
-    void apply_cookieKeyThatIsNotAHeader_masksOnlyItsValue(String text, String expected) {
+    void apply_cookieJsonField_masksOnlyItsValue(String text, String expected) {
         // Act & Assert
         assertThat(PersonalDataMask.apply(text.strip())).isEqualTo(expected.strip());
     }
 
-    // A cookie header is masked to the end of the line: the name of a session cookie, such as Spring's SESSION, does
-    // not end in a secret word.
+    // Any unquoted key that ends in cookie is masked to the end of the line, also with a prefix: the name of a
+    // session cookie, such as Spring's SESSION, does not end in a secret word, so the next pair would stay in clear.
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
         "Cookie: lang=es; SESSION=YmFzZTY0c2Vzc2lvbg                      | Cookie: ***",
         "Set-Cookie: SESSION=YmFzZTY0c2Vzc2lvbg; Path=/; HttpOnly          | Set-Cookie: ***",
+        "headers: Set-Cookie: SESSION=abc; Path=/                         | headers: Set-Cookie: ***",
+        "X-Cookie: lang=es; SESSION=abc123                                | X-Cookie: ***",
+        "headers.Cookie: a=1; SESSION=x1                                  | headers.Cookie: ***",
+        "request_cookie=a=1; SESSION=x1                                   | request_cookie=***",
+        "http.request.header.cookie=a=1; SESSION=abc123; x=y              | http.request.header.cookie=***",
+        "tracking_cookie=abc user=x                                       | tracking_cookie=***",
     })
     void apply_cookieHeader_masksEveryCookie(String text, String expected) {
         // Act & Assert
         assertThat(PersonalDataMask.apply(text.strip())).isEqualTo(expected.strip());
+    }
+
+    static Stream<Arguments> cookieValuesOverLines() {
+        return Stream.of(
+                Arguments.of("X-Cookie=\"a=1;\nSESSION=s\"", "X-Cookie=***"),
+                Arguments.of("X-Cookie=\"a=1;\nSESSION=s\" user=bob\nnext", "X-Cookie=***\nnext"),
+                Arguments.of("Cookie: \"a=1;\r\nSESSION=s\"\r\nnext", "Cookie: ***\r\nnext"),
+                Arguments.of("X-Cookie='a=1;\nSESSION=s'\nnext", "X-Cookie=***\nnext"),
+                Arguments.of("X-Cookie=\\\"a=1;\nSESSION=s\\\"\nnext", "X-Cookie=***\nnext"),
+                Arguments.of("X-Cookie=\"a=1;\nSESSION=s", "X-Cookie=***"),
+                Arguments.of("X-Cookie=[a=1;\nSESSION=s] x\nnext", "X-Cookie=***\nnext"),
+                Arguments.of("Set-Cookie={\"a\":\"1;\nSESSION=s\"}\nnext", "Set-Cookie=***\nnext"),
+                Arguments.of("X-Cookie={a=1;\nSESSION=s", "X-Cookie=***"),
+                Arguments.of("X-Cookie={\n SESSION: s\n}", "X-Cookie=***"),
+                Arguments.of("X-Cookie=[\n \"a=1\",\n \"SESSION=s\"\n]", "X-Cookie=***"),
+                Arguments.of("request_cookie='a=1;\n SESSION=s'", "request_cookie=***"),
+                Arguments.of("Cookie=[\n \"a=1\",\n \"SESSION=s\"\n]\nnext", "Cookie=***\nnext"),
+                Arguments.of("Set-Cookie=[\n \"SESSION=s; Path=/\"\n]\nnext", "Set-Cookie=***\nnext"),
+                Arguments.of("{Cookie=[a=1, SESSION=s], user=bob}", "{Cookie=***"));
+    }
+
+    // A cookie value that opens a quote or a structure closing on a later line is masked up to its close and then to
+    // the end of that line: no line of it is left in clear.
+    @ParameterizedTest
+    @MethodSource("cookieValuesOverLines")
+    void apply_cookieValueOverLines_masksItWhole(String text, String expected) {
+        // Act & Assert
+        assertThat(PersonalDataMask.apply(text)).isEqualTo(expected);
     }
 
     // The rule of the end of a value, checked with random passwords of printable ASCII and spaces in four contexts: a

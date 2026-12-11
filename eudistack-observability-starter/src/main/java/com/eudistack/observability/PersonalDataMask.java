@@ -89,12 +89,15 @@ public final class PersonalDataMask {
      * quoted key (JSON) any white space or ',' '}' ']' before the next key ends it too. When it does not, the quoted
      * part or the structure is part of the password and the value goes on after it as an unquoted one.
      * So a password, also a pass phrase with spaces, never leaves more than a final ',' in clear, and the mask takes
-     * more than the value when the line goes on without one of those ends (",\"x\":1" after an unquoted value, or a message
-     * without a key after it): it is safer to mask the rest of the line than to leave the tail of a password. Left
-     * out, as debt: a raw password that holds "&key=" or " key=", which cannot be told from the next parameter.
+     * more than the value when the line goes on without one of those ends (",\"x\":1" after an unquoted value, or a
+     * message without a key after it): it is safer to mask the rest of the line than to leave the tail of a password.
+     * Left out, as debt: a raw password that holds "&key=" or " key=", which cannot be told from the next parameter.
      * Also left out, as debt: JSON escaped twice, whose quotes inside a value cannot be told from its end.
-     * The value of a cookie header ("Cookie" or "Set-Cookie", not a longer key or a JSON field) runs to the end of the
-     * line: its cookies are pairs "name=value" whose names, such as Spring's SESSION, do not end in a secret word.
+     * The value of any key that ends in "cookie" (Cookie, Set-Cookie, X-Cookie, http.request.header.cookie) runs to
+     * the end of the line, unless the key is quoted, also with a URL-encoded quote (a JSON field, whose value ends at
+     * its closing quote): a cookie header holds pairs "name=value" whose names, such as Spring's SESSION, do not end
+     * in a secret word. A value that opens a quote or a structure closing on a later line is masked up to its close
+     * and then to the end of that line.
      * The ends of the last two are found by walking the text once, not by the pattern, so a line of many keys costs
      * its length and not its length times the number of keys.
      * The match starts at the secret word, not at the start of the key: what comes before it is copied as it is, and
@@ -224,9 +227,11 @@ public final class PersonalDataMask {
             int valueEnd = match.end("value");
             String masked;
             boolean json = match.group("keyClose") != null;
-            if (!json && isCookieHeader(text, match.start(), match.group(1))) {
+            if (!json && match.group("keyQuote") == null && isCookie(match.group(1))) {
                 masked = MASK;
-                valueEnd = lineEnd(text, valueStart);
+                // A quote or a structure that closes on a later line is masked whole, and then the rest of that line.
+                valueEnd = lineEnd(text, value.length() == 1 && (value.charAt(0) == '[' || value.charAt(0) == '{')
+                        ? structureEnd(text, valueStart) : valueEnd);
             } else if (value.startsWith("\\\"")) {
                 boolean closed = value.length() > 3 && value.endsWith("\\\"");
                 if (!closed || endsAValue(text, valueEnd, nextKey, json, json)) {
@@ -416,22 +421,11 @@ public final class PersonalDataMask {
     }
 
     /*
-     * Whether the key is a cookie header, "Cookie" or "Set-Cookie", and not a longer key that ends in "cookie" or a
-     * JSON field: only the header holds a list of cookies whose names are not secret words.
+     * Whether the secret word is "cookie": with the match starting at the word, also a longer key that ends in it,
+     * such as Set-Cookie, X-Cookie, headers.Cookie or OpenTelemetry's http.request.header.cookie.
      */
-    private static boolean isCookieHeader(String text, int wordStart, String key) {
-        if (!key.regionMatches(true, 0, "cookie", 0, 6)) {
-            return false;
-        }
-        int keyStart = wordStart;
-        if (keyStart >= 4 && text.regionMatches(true, keyStart - 4, "set-", 0, 4)) {
-            keyStart -= 4;
-        }
-        return keyStart == 0 || !isKeyCharacter(text.charAt(keyStart - 1));
-    }
-
-    private static boolean isKeyCharacter(char character) {
-        return Character.isLetterOrDigit(character) || character == '_' || character == '-' || character == '.';
+    private static boolean isCookie(String key) {
+        return key.regionMatches(true, 0, "cookie", 0, 6);
     }
 
     private static int lineEnd(String text, int start) {
