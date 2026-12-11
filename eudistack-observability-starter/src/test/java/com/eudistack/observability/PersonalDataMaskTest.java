@@ -3,9 +3,13 @@ package com.eudistack.observability;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Random;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
@@ -18,6 +22,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /** AC-06, AC-07, EC-08, EC-09, ES-02, NFR-2: the base patterns, the extra ones and their bounded cost. */
 class PersonalDataMaskTest {
+
+    /* A raw "&key=" inside a password: the shape the rule cannot tell from the next parameter. */
+    private static final Pattern RAW_NEXT_KEY = Pattern.compile("&[\\w.-]{1,64}\\s{0,8}[:=]");
 
     static final String JWT = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlLXZhbHVl";
 
@@ -160,7 +167,14 @@ class PersonalDataMaskTest {
                 Arguments.of("encoded quotes after a key", "pre-authorized_code%22%3A%22".repeat(size / 30)),
                 // An encoded value with quotes that do not end it, and escaped quotes.
                 Arguments.of("encoded quotes inside a value", "%22password%22%3A%22" + "a%22b".repeat(size / 5)),
-                Arguments.of("encoded escaped quotes", "%22password%22%3A%22" + "%5C%22".repeat(size / 6)));
+                Arguments.of("encoded escaped quotes", "%22password%22%3A%22" + "%5C%22".repeat(size / 6)),
+                // Runs of ',' '}' ']' and quotes that do not end a value.
+                Arguments.of("commas inside unquoted values", "password=a,".repeat(size / 11)),
+                Arguments.of("closing runs inside a value", "password=" + ",}]".repeat(size / 3)),
+                Arguments.of("quotes that do not end a value", "password=\"a\"b".repeat(size / 14)),
+                Arguments.of("structures that do not end a value", "password={a}b".repeat(size / 13)),
+                Arguments.of("encoded keys with a space", "%22password%22%3A%22 ".repeat(size / 21)),
+                Arguments.of("cookies", "Cookie: a=b; ".repeat(size / 13)));
     }
 
     // An address right after another one, or with "%40" inside its local part.
@@ -233,6 +247,96 @@ class PersonalDataMaskTest {
     void apply_unquotedValueWithQuotesOrCommas_leavesNothingOfIt(String text, String expected) {
         // Act & Assert
         assertThat(PersonalDataMask.apply(text.strip())).isEqualTo(expected.strip());
+    }
+
+    // A value that starts with ',' '}' or ']', holds a run of them that does not close it, or goes on after its closing
+    // quote or bracket, is masked whole: it went out whole, or its end did.
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '~', value = {
+        "password=,secret&x=1                           | password=***&x=1",
+        "password=}secret&x=1                           | password=***&x=1",
+        "{password=,abc, user=x}                        | {password=***, user=x}",
+        "password=ab,,cd&x=1                            | password=***&x=1",
+        "password=ab}}cd&x=1                            | password=***&x=1",
+        "password=ab],cd&x=1                            | password=***&x=1",
+        "password=\"abc\"def&x=1                        | password=***&x=1",
+        "GET /login?password='a'bc&x=1                  | GET /login?password=***&x=1",
+        "password={a}bc&x=1                             | password=***&x=1",
+        "{password=ab,, user=x}                         | {password=***, user=x}",
+        "{a={password=x}}, b=1                          | {a={password=***, b=1",
+        "{\"password\":\"abc\",\"x\":1}                   | {\"password\":\"***\",\"x\":1}",
+        "password=abc&                                  | password=***",
+        "password=a&b&x=1                               | password=***&x=1",
+    })
+    void apply_valueWithClosingRunsOrTextAfterItsQuote_leavesNothingOfIt(String text, String expected) {
+        // Act & Assert
+        assertThat(PersonalDataMask.apply(text.strip())).isEqualTo(expected.strip());
+    }
+
+    // A cookie header is masked to the end of the line: the name of a session cookie, such as Spring's SESSION, does
+    // not end in a secret word.
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+        "Cookie: lang=es; SESSION=YmFzZTY0c2Vzc2lvbg                      | Cookie: ***",
+        "Set-Cookie: SESSION=YmFzZTY0c2Vzc2lvbg; Path=/; HttpOnly          | Set-Cookie: ***",
+    })
+    void apply_cookieHeader_masksEveryCookie(String text, String expected) {
+        // Act & Assert
+        assertThat(PersonalDataMask.apply(text.strip())).isEqualTo(expected.strip());
+    }
+
+    // The rule of the end of a value, checked with random passwords of printable ASCII in three contexts: a query
+    // (URL-encoded, as a client sends it), a Map.toString and a message. Nothing of the password is left but the
+    // mask, at most its quotes and a final ',' (", " cannot be told from a separator); the mask may take the rest of the line (a quote that is not closed), never less
+    // than the password. A raw password that holds "&key=" is left out: it cannot be told from the next
+    // parameter (the debt the rule accepts).
+    @ParameterizedTest
+    @ValueSource(strings = {"query", "map", "message"})
+    void apply_randomPasswords_leaveNothingOfThem(String context) {
+        // Arrange
+        Random random = new Random(379);
+        for (int run = 0; run < 20_000; run++) {
+            char[] characters = new char[8 + random.nextInt(25)];
+            for (int i = 0; i < characters.length; i++) {
+                characters[i] = (char) (0x21 + random.nextInt(0x7f - 0x21));
+            }
+            String password = new String(characters);
+            if (!context.equals("query") && RAW_NEXT_KEY.matcher(password).find()) {
+                continue;
+            }
+            String prefix;
+            String value;
+            String suffix;
+            switch (context) {
+                case "query" -> {
+                    prefix = "GET /login?user=bob&password=";
+                    value = URLEncoder.encode(password, StandardCharsets.UTF_8);
+                    suffix = "&x=1";
+                }
+                case "map" -> {
+                    prefix = "{password=";
+                    value = password;
+                    suffix = ", user=bob}";
+                }
+                default -> {
+                    prefix = "login failed password=";
+                    value = password;
+                    suffix = " user=bob";
+                }
+            }
+
+            // Act
+            String masked = PersonalDataMask.apply(prefix + value + suffix);
+
+            // Assert
+            assertThat(masked).as(password).startsWith(prefix);
+            String left = masked.substring(prefix.length());
+            if (left.endsWith(suffix)) {
+                left = left.substring(0, left.length() - suffix.length());
+            }
+            // The quotes of a quoted value, also escaped (\"), and a final ',': never 3 characters of the password.
+            assertThat(left.replace(PersonalDataMask.MASK, "")).as(password).matches("(?:\\\\?[\"']){0,2},?");
+        }
     }
 
     // URL-encoded JSON whose key is quoted, without the key of the URN in front of it.
