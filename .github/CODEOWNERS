@@ -9,6 +9,15 @@
 /.github/workflows/                 @in2workspace/devops-lead
 /.github/CODEOWNERS                 @in2workspace/devops-lead
 
+# What Trivy and the license gate read: a pull request that deletes a lock file or adds a Trivy configuration would
+# leave a module out of the scan with the build still green.
+**/gradle.lockfile                  @in2workspace/devops-lead
+/settings-gradle.lockfile           @in2workspace/devops-lead
+/build.gradle.kts                   @in2workspace/devops-lead
+/trivy.yaml                         @in2workspace/devops-lead
+/trivy.yml                          @in2workspace/devops-lead
+/.github/dependabot.yml             @in2workspace/devops-lead
+
 # License gate (EUD-220). These rules MUST stay at the end of the file:
 # GitHub applies the LAST matching pattern, so a catch-all below them would
 # silently cancel them. Since the shared canonical policy was dropped, this is
