@@ -24,7 +24,7 @@ opentelemetry-logback-appender = "2.15.0-alpha"
 logstash-logback-encoder = "9.0"
 datasource-micrometer = "1.5.1"
 # The version Spring Boot 3.5.16 manages; the BOM states it for the services that do not import Boot's BOM.
-r2dbc-proxy = "1.1.6.RELEASE"
+r2dbc-proxy = "1.1.7.RELEASE"
 
 [libraries]
 spring-boot-dependencies = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
