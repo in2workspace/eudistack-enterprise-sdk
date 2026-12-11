@@ -64,7 +64,7 @@ class LogbackBaseConfigurationTest {
 
     private static final List<String> NUMBERS = List.of("482913", "7391", "280012345", "99887766");
 
-    // W2 of the review: a list, a map, a byte[] and a boolean under a secret key.
+    // A list, a map, a byte[] and a boolean under a secret key.
     private static final byte[] SECRET_BYTES = "s3cr3tD".getBytes(StandardCharsets.UTF_8);
     private static final List<String> STRUCTURED = List.of("s3cr3tA", "s3cr3tB", "s3cr3tC", "s3cr3tD",
             Base64.getEncoder().encodeToString(SECRET_BYTES));
@@ -305,7 +305,7 @@ class LogbackBaseConfigurationTest {
         initialize("stg");
 
         // Act
-        // An unquoted secret takes the rest of the line up to the next key (review EUD-379 W1).
+        // An unquoted secret takes the rest of the line up to the next key.
         LOG.info("early otp=482913 for x@y.es");
         install();
 

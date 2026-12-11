@@ -246,7 +246,7 @@ class TenantAwareDataSourceIT {
         });
     }
 
-    // B1: one transaction cannot carry the work of two tenants
+    // One transaction cannot carry the work of two tenants
     @Test
     void prepareStatement_otherTenantInTheSameTransaction_throwsBeforeReachingTheDatabase() {
         // Arrange
@@ -285,7 +285,7 @@ class TenantAwareDataSourceIT {
                 .isZero());
     }
 
-    // B1: a transaction that began without tenant cannot take one later
+    // A transaction that began without tenant cannot take one later
     @Test
     void prepareStatement_tenantAfterAStatementWithoutTenant_throws() {
         // Arrange

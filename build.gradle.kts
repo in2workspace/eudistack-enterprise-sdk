@@ -8,11 +8,14 @@ plugins {
 }
 
 // Versions fixed with a lock file per module, and an empty one for the root, which has no configurations (SEC-29).
+// Strict: a configuration without lock state fails the build, so a new module without its gradle.lockfile cannot
+// pass the CI unseen by Trivy, which reads the lock files.
 // After changing a dependency:
 // ./gradlew resolveAndLockAll --write-locks
 allprojects {
     dependencyLocking {
         lockAllConfigurations()
+        lockMode.set(LockMode.STRICT)
     }
 }
 
