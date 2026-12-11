@@ -1,0 +1,4 @@
+CREATE TABLE note (
+    id   BIGSERIAL PRIMARY KEY,
+    body TEXT NOT NULL
+);

@@ -1,0 +1,90 @@
+name: Publish
+
+# Uploads the BOM and every public module to GitHub Packages when a release tag (v<version>) is pushed. The
+# BOM and the modules always go out together, with the same version (design-sdk-multimodulo.md, §6).
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  # Everything that runs third-party code (tests, Testcontainers) runs here, with a read-only token.
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Tag and build version match
+        run: |
+          gradle_version=$(sed -n 's/^version = "\(.*\)"/\1/p' build.gradle.kts)
+          tag_version="${GITHUB_REF_NAME#v}"
+          if [ "$gradle_version" != "$tag_version" ]; then
+            echo "::error::build.gradle.kts says $gradle_version but the tag is $GITHUB_REF_NAME"
+            exit 1
+          fi
+
+      # A version cannot be republished: only reviewed code, already merged into main, is released.
+      - name: Tagged commit is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not on main: tag a commit of main"
+            exit 1
+          fi
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      # Unit, architecture and Testcontainers tests, checkstyle and coverage, as in sdk-build.yml
+      - name: Check
+        run: ./gradlew check --no-daemon
+
+  # Only this job can write packages, and it runs nothing but the build of the artifacts and their upload.
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The commit the check job verified, even if the tag were moved in between
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      - name: Publish to GitHub Packages
+        run: ./gradlew publish --no-daemon
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # The CycloneDX SBOM of the released modules goes with the release (conv-seguridad.md, SEC-29).
+      - name: Generate SBOM
+        run: ./gradlew cyclonedxBom --no-daemon
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ github.ref_name }}
+          path: build/reports/sbom/sbom.json

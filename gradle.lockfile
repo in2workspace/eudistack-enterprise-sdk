@@ -1,0 +1,6 @@
+# This is a Gradle generated file for dependency locking.
+# Manual edits can break the build and are not advised.
+# This file is expected to be part of source control.
+# The root project has no configurations: it only aggregates the modules. Kept so that every build file has its
+# lock file. To regenerate the lock files, run: ./gradlew resolveAndLockAll --write-locks
+empty=

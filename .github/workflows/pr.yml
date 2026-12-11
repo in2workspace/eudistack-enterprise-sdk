@@ -1,0 +1,23 @@
+name: pr-to-main
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  application-ci:
+    uses: ./.github/workflows/sdk-build.yml
+
+  license-compliance:
+    uses: in2workspace/eudistack-devops-workflows/.github/workflows/common-license-gate.yml@12ed6fa9090ebd4564c6541b67111ed4466a61b1
+
+  analyze:
+    uses: in2workspace/eudistack-devops-workflows/.github/workflows/common-codeql-java.yml@12ed6fa9090ebd4564c6541b67111ed4466a61b1
+    with:
+      # Compiles every module for CodeQL; the tests run in application-ci.
+      build_command: ./gradlew assemble --no-daemon
