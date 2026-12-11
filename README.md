@@ -37,6 +37,7 @@ dependencies {
 
 - **CI:** el flujo compartido de `eudistack-devops-workflows` ya pasa `GITHUB_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN || github.token }}` a Gradle. El mismo `PACKAGES_READ_TOKEN` del starter de auditoría lee también el SDK.
 - **En local:** `gpr.user` y `gpr.token` en `~/.gradle/gradle.properties`, nunca en el repositorio. El token, un PAT clásico con solo `read:packages`.
+- **Vulnerabilidades aceptadas:** el starter WebFlux trae `spring-webflux` en la versión del BOM de Boot del servicio. En la 6.2.19 (Boot 3.5.16), CVE-2026-47890 (SSE renderizado con vistas) y CVE-2026-47892 (predicados de cabecera en *functional endpoints*) solo se corrigen en Spring Framework 7. El SDK no usa ninguna de las dos funciones y los acepta en su `.trivyignore`. Un servicio que las use tiene que evaluarlos él.
 
 ## Configuración
 

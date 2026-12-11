@@ -5,15 +5,15 @@
 # CVE-2026-47890 (CRITICAL), spring-webflux 6.2.19: stream corruption in Server-Sent Events (SSE) rendered with
 # views. Trivy only lists the fix in 7.0.9, Spring Framework 7, which needs Spring Boot 4; the SDK follows the
 # Boot 3.5 line of the services. The SDK does not use SSE nor view rendering: its only web code is the tenancy
-# WebFilter (TenantDomainWebFilter) and the Servlet filter. spring-webflux is not shipped by the SDK: the
-# consuming service resolves it through its own Spring Boot BOM. Accepted risk until a 6.2.x fix or Boot 4;
-# review on expiry. Approved by: pending (Tech Lead).
+# WebFilter (TenantDomainWebFilter) and the Servlet filter. the WebFlux starter declares
+# spring-webflux as api, so it reaches the service, at the version of the service's own Spring Boot BOM. Accepted risk until a 6.2.x fix or Boot 4;
+# review on expiry. Approved by: pending (Tech Lead; DevOps Lead owns this file).
 CVE-2026-47890 exp:2027-03-03
 
 # CVE-2026-47892 (CRITICAL), spring-webflux 6.2.19: header predicate bypass in WebFlux functional endpoints
 # (RouterFunction with header RequestPredicates). Trivy only lists the fix in 7.0.9, Spring Framework 7, which needs
-# Spring Boot 4. The SDK defines no functional endpoint: its only web code is the tenancy WebFilter. spring-webflux is
-# not shipped by the SDK: the consuming service resolves it through its own Spring Boot BOM, and a service that
-# routes on headers with functional endpoints must assess it. Accepted risk until a 6.2.x fix or Boot 4; review on
-# expiry. Approved by: pending (Tech Lead).
+# Spring Boot 4. The SDK defines no functional endpoint: its only web code is the tenancy WebFilter. The WebFlux
+# starter declares spring-webflux as api, so it reaches the service at the version of the service's own Spring Boot
+# BOM: a service that routes on headers with functional endpoints must assess it (README). Accepted risk until a 6.2.x fix or Boot 4; review on
+# expiry. Approved by: pending (Tech Lead; DevOps Lead owns this file).
 CVE-2026-47892 exp:2027-03-03
