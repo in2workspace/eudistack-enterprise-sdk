@@ -2,7 +2,8 @@ name: pr-to-main
 
 on:
   pull_request:
-    branches: [main]
+    # feature/** too: a PR stacked on another one (for example on the PR of EUD-379) gets the same checks.
+    branches: [main, 'feature/**']
     types: [opened, synchronize, reopened]
 
 permissions:
@@ -12,6 +13,8 @@ permissions:
 jobs:
   application-ci:
     uses: ./.github/workflows/sdk-build.yml
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
   license-compliance:
     uses: in2workspace/eudistack-devops-workflows/.github/workflows/common-license-gate.yml@12ed6fa9090ebd4564c6541b67111ed4466a61b1
