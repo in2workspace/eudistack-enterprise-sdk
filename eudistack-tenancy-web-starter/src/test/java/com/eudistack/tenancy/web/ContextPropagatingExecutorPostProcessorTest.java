@@ -76,7 +76,7 @@ class ContextPropagatingExecutorPostProcessorTest {
 
     @Test
     void wrap_simpleAsyncTaskExecutor_keepsItsFinalMethodsWorking() throws Exception {
-        // Arrange: the executor of virtual threads has public final methods (review EUD-379 W3).
+        // Arrange: the executor of virtual threads has public final methods.
         SimpleAsyncTaskExecutor virtual = new SimpleAsyncTaskExecutor("v-");
         virtual.setVirtualThreads(true);
         virtual.setConcurrencyLimit(4);
@@ -98,7 +98,7 @@ class ContextPropagatingExecutorPostProcessorTest {
 
     @Test
     void execute_taskWithoutTenantOnAWorkerWithAStaleMdc_runsWithoutTenantAndRestoresIt() throws Exception {
-        // Arrange: something left tenantDomain in the MDC of the only worker (review EUD-379 W5).
+        // Arrange: something left tenantDomain in the MDC of the only worker.
         ExecutorService single = java.util.concurrent.Executors.newSingleThreadExecutor();
         try {
             single.submit(() -> MDC.put(TenantContextKeys.TENANT, "stale")).get(5, TimeUnit.SECONDS);

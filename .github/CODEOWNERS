@@ -4,6 +4,26 @@
 # license rules below, it must stay after the catch-all.
 /config/trivy/.trivyignore          @in2workspace/devops-lead
 
+# The CI gates themselves and this file: a pull request cannot turn off a gate, or take its owner away, without the
+# owner of the gates.
+/.github/workflows/                 @in2workspace/devops-lead
+/.github/CODEOWNERS                 @in2workspace/devops-lead
+
+# What Trivy and the license gate read: a pull request that deletes a lock file or adds a Trivy configuration would
+# leave a module out of the scan with the build still green.
+**/gradle.lockfile                  @in2workspace/devops-lead
+/settings-gradle.lockfile           @in2workspace/devops-lead
+/build.gradle.kts                   @in2workspace/devops-lead
+/trivy.yaml                         @in2workspace/devops-lead
+/trivy.yml                          @in2workspace/devops-lead
+/.github/dependabot.yml             @in2workspace/devops-lead
+# What decides the locking and the versions: a module script, the build logic or the catalogue could turn the strict
+# locking off or move a version with the build still green.
+/settings.gradle.kts                @in2workspace/devops-lead
+/build-logic/                       @in2workspace/devops-lead
+/*/build.gradle.kts                 @in2workspace/devops-lead
+/gradle/libs.versions.toml          @in2workspace/devops-lead
+
 # License gate (EUD-220). These rules MUST stay at the end of the file:
 # GitHub applies the LAST matching pattern, so a catch-all below them would
 # silently cancel them. Since the shared canonical policy was dropped, this is

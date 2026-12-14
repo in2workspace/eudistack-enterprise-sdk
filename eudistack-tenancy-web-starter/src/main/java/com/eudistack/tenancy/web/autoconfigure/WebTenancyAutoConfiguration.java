@@ -112,7 +112,7 @@ public class WebTenancyAutoConfiguration {
         /*
          * Only the tenancy itself, or the observation proxy straight over it, is left as it is. isWrapperFor is not
          * asked: on an AbstractRoutingDataSource it only looks at the default target, and the other targets would
-         * run without SET LOCAL (review EUD-379 W4).
+         * run without SET LOCAL.
          */
         private static boolean wrapsTenancy(DataSource dataSource) {
             return dataSource instanceof TenantAwareDataSource

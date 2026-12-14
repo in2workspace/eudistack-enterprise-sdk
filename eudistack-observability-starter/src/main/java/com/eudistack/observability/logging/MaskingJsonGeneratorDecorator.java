@@ -9,7 +9,7 @@ import tools.jackson.core.TokenStreamContext;
 /**
  * Masks every scalar value of the JSON line before it is written: message, MDC fields, arguments and stack trace
  * (design AD-5). A field whose name is a secret key, such as {@code kv("otp", 123456)}, is written as {@code "***"}
- * whatever it holds: a number, a boolean, a list, a map or a {@code byte[]} (review EUD-379 W2), as on the OTLP record
+ * whatever it holds: a number, a boolean, a list, a map or a {@code byte[]}, as on the OTLP record
  * ({@link MaskedLoggingEvent}). Any other number or boolean is masked as its text and keeps its type when the mask
  * leaves it unchanged. The encoder's own {@value #TIMESTAMP} is not masked: its nanoseconds
  * are not a colegiado.

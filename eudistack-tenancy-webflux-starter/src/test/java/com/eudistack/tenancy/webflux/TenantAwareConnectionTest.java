@@ -151,7 +151,7 @@ class TenantAwareConnectionTest {
         assertThat(connection.unwrap()).isSameAs(delegate);
     }
 
-    // B1
+    // One transaction cannot carry the work of two tenants.
     @Test
     void execute_otherTenantThanTheTransaction_failsWithoutReachingTheDelegate() {
         // Arrange

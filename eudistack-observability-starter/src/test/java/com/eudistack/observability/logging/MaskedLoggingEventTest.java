@@ -12,7 +12,7 @@ class MaskedLoggingEventTest {
 
     @Test
     void messageAndFormattedMessage_areMaskedOnce() {
-        // Arrange: review round 3, W7: the OTLP appender reads both, and each masked the message again.
+        // Arrange: the OTLP appender reads both; each one used to mask the message again.
         Logger logger = new LoggerContext().getLogger("test");
         LoggingEvent event = new LoggingEvent(Logger.class.getName(), logger, Level.INFO,
                 "user {} password={}", null, new Object[] {"ana@example.es", "hunter2"});

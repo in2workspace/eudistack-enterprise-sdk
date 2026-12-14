@@ -17,7 +17,7 @@ import net.ttddyy.observation.tracing.QueryContext;
  *
  * <ul>
  *   <li>It leaves the tenant on the observation context under {@code tenantDomain}, so the {@code tenant} tag of the
- *       span and its metric is the tenant of the statement, not the one of the MDC (review EUD-379 W2).</li>
+ *       span and its metric is the tenant of the statement, not the one of the MDC.</li>
  *   <li>A failed statement reaches the span as its type and SQLSTATE only. The main message of PostgreSQL can hold
  *       the bound value (22P02, 22007, 22003: {@code invalid input syntax for type integer: "..."}), and
  *       {@code logServerErrorDetail=false} only removes the {@code Detail}. The service still gets the original

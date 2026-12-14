@@ -47,7 +47,7 @@ public final class PersonalDataMask {
             + "|pre[_-]?authori[sz]ed[_-]?code|(?:authori[sz]ation|auth)[_-]?code|code[_-]?verifier|c[_-]?nonce"
             + "|cookie|session[_-]?id)";
 
-    /* A key that ends in a secret word, whatever its length: the same rule as a key in the text (review round 4, N14). */
+    /* A key that ends in a secret word, whatever its length: the same rule as a key in the text. */
     private static final Pattern SECRET_KEY_NAME = Pattern.compile("(?i)" + SECRET_WORD + "$");
 
     private static final Pattern AUTHORIZATION_SCHEME =
@@ -67,12 +67,37 @@ public final class PersonalDataMask {
      * URL-encoded, %3A or %3D), then the value (group 2):
      * - quoted with escaped quotes (JSON inside a message), quoted with any number of escapes inside, or single-quoted;
      *   a quote that is not closed runs to the end of the text, which is what a cut or a broken line leaves;
-     * - quoted with a URL-encoded quote, as the pre-authorized code inside a URL-encoded credential_offer (review
-     *   EUD-379 round 4, W15), up to the next encoded quote, a white space, a '&' or the end of the text;
+     * - quoted with a URL-encoded quote, only when the key was closed with one too: URL-encoded JSON, as the
+     *   pre-authorized code inside a credential_offer. The end is found in Java
+     *   (encodedQuotedEnd): the same quote, not after an encoded backslash, and followed by a delimiter; otherwise the
+     *   value runs to the end of the line. "key=%22..." without an encoded quote on the key is an unquoted value;
      * - the opening '[' or '{' of a structure, masked up to its closing bracket (structureEnd);
-     * - the first character of an unquoted value, which runs up to the end of the line, a delimiter (& , } ]) or the
-     *   next "key=" or "key:" (unquotedEnd): it takes spaces and ';' with it, as it is safer to mask the rest of the
-     *   line than to leave the tail of a password.
+     * - the first character of an unquoted value, whatever it is but a space or a quote.
+     * A quoted value or a structure ends at its closing quote or bracket only when what follows ends a value
+     * (endsAValue); otherwise the quote or bracket was part of an unquoted password, and the value is masked as one.
+     * The end of an unquoted value (unquotedEnd), the rule the tests check with random passwords:
+     *   | what comes in the value                          | ends it?                                          |
+     *   | end of the text, '\r' or '\n'                     | yes                                               |
+     *   | '&' followed by "key=" or "key:"                 | yes: the next parameter of a query                |
+     *   | a white space followed by "key=" or "key:"       | yes: the next field of a message                  |
+     *   | a run of ',' '}' ']' followed by the end of the  | yes: before its last ',' if the run ends in one   |
+     *   | text or line, '&' + key, or white space + key,   | (", " of a Map), after the whole run otherwise: a |
+     *   | end of the text or of the line                   | '}' or ']' may be the end of the password         |
+     *   | any other character: a quote, ';', a space or a  | no: it is masked with the value                   |
+     *   | ',' '}' ']' '&' followed by anything else        |                                                   |
+     * A closing quote or bracket after an unquoted key ends the value under the same rule, without the run; after a
+     * quoted key (JSON) any white space or ',' '}' ']' before the next key ends it too. When it does not, the quoted
+     * part or the structure is part of the password and the value goes on after it as an unquoted one.
+     * So a password, also a pass phrase with spaces, never leaves more than a final ',' in clear, and the mask takes
+     * more than the value when the line goes on without one of those ends (",\"x\":1" after an unquoted value, or a
+     * message without a key after it): it is safer to mask the rest of the line than to leave the tail of a password.
+     * Left out, as debt: a raw password that holds "&key=" or " key=", which cannot be told from the next parameter.
+     * Also left out, as debt: JSON escaped twice, whose quotes inside a value cannot be told from its end.
+     * The value of any key that ends in "cookie" (Cookie, Set-Cookie, X-Cookie, http.request.header.cookie) runs to
+     * the end of the line, unless the key is quoted, also with a URL-encoded quote (a JSON field, whose value ends at
+     * its closing quote): a cookie header holds pairs "name=value" whose names, such as Spring's SESSION, do not end
+     * in a secret word. A value that opens a quote or a structure closing on a later line is masked up to its close
+     * and then to the end of that line.
      * The ends of the last two are found by walking the text once, not by the pattern, so a line of many keys costs
      * its length and not its length times the number of keys.
      * The match starts at the secret word, not at the start of the key: what comes before it is copied as it is, and
@@ -80,15 +105,15 @@ public final class PersonalDataMask {
      * of word characters. A secret word at the end of a key of any length is masked.
      */
     private static final Pattern SECRET_BY_KEY = Pattern.compile("(?i)(" + SECRET_WORD
-            + "\\b(?:\\\\?[\"']|%2[27])?\\s{0,8}(?:[:=]|%3[ad])\\s{0,8})"
-            + "(\\\\\"(?:[^\"\\\\]++|\\\\(?!\")[\\s\\S]?)*+(?:\\\\\"|\\z)"
+            + "\\b(?:(?<keyClose>\\\\?[\"'])|(?<keyQuote>%2[27]))?\\s{0,8}(?:[:=]|%3[ad])\\s{0,8})"
+            + "(?<value>\\\\\"(?:[^\"\\\\]++|\\\\(?!\")[\\s\\S]?)*+(?:\\\\\"|\\z)"
             + "|\"[^\"\\\\]*+(?:\\\\[\\s\\S]?[^\"\\\\]*+)*+(?:\"|\\z)"
             + "|'[^'\\\\]*+(?:\\\\[\\s\\S]?[^'\\\\]*+)*+(?:'|\\z)"
-            + "|%2[27](?:[^%\\s&]++|%(?!2[27]))*+(?:%2[27])?"
+            + "|%2[27]"
             + "|[\\[{]"
-            + "|[^\\s\"'&,}\\]])");
+            + "|[^\\s\"'])");
 
-    /* A key that ends an unquoted value; tried only right after a white space. */
+    /* A key that ends an unquoted value; tried only right after a white space or a '&'. */
     private static final Pattern NEXT_KEY = Pattern.compile("[\\w.-]{1,64}\\s{0,8}[:=]");
 
     /* The longest text NEXT_KEY can match. */
@@ -129,7 +154,7 @@ public final class PersonalDataMask {
     }
 
     /*
-     * Masking after the cut would leave the prefix of a value that the cut splits (review EUD-379 W3). The cut goes
+     * Masking after the cut would leave the prefix of a value that the cut splits. The cut goes
      * back to the start of the word it falls in; a value by key that it splits is masked to the end of the text.
      */
     private static int cutPoint(String text) {
@@ -177,7 +202,9 @@ public final class PersonalDataMask {
 
     /** Whether a key names a secret, whose whole value is masked whatever it holds. */
     public static boolean isSecretKey(String key) {
-        return key != null && SECRET_KEY_NAME.matcher(key).find();
+        // Only the tail can hold the secret word, whose longest form has 19 characters: the cost does not grow with
+        // the key.
+        return key != null && SECRET_KEY_NAME.matcher(key).region(Math.max(0, key.length() - 32), key.length()).find();
     }
 
     /** Sets the extra patterns; already compiled and validated by {@link MaskProperties}. */
@@ -195,23 +222,50 @@ public final class PersonalDataMask {
             if (result == null) {
                 result = new StringBuilder(text.length());
             }
-            String value = match.group(2);
-            int valueStart = match.start(2);
-            int valueEnd = match.end(2);
+            String value = match.group("value");
+            int valueStart = match.start("value");
+            int valueEnd = match.end("value");
             String masked;
-            if (value.startsWith("\\\"")) {
-                masked = value.length() > 3 && value.endsWith("\\\"") ? "\\\"" + MASK + "\\\"" : "\\\"" + MASK;
-            } else if (value.length() >= 3 && (value.startsWith("%22") || value.startsWith("%27"))) {
-                String quote = value.substring(0, 3);
-                masked = value.length() >= 6 && value.endsWith(quote) ? quote + MASK + quote : quote + MASK;
+            boolean json = match.group("keyClose") != null;
+            if (!json && match.group("keyQuote") == null && isCookie(match.group(1))) {
+                masked = MASK;
+                // A quote or a structure that closes on a later line is masked whole, and then the rest of that line.
+                valueEnd = lineEnd(text, value.length() == 1 && (value.charAt(0) == '[' || value.charAt(0) == '{')
+                        ? structureEnd(text, valueStart) : valueEnd);
+            } else if (value.startsWith("\\\"")) {
+                boolean closed = value.length() > 3 && value.endsWith("\\\"");
+                if (!closed || endsAValue(text, valueEnd, nextKey, json, json)) {
+                    masked = closed ? "\\\"" + MASK + "\\\"" : "\\\"" + MASK;
+                } else {
+                    masked = MASK;
+                    valueEnd = unquotedEnd(text, valueEnd, nextKey);
+                }
+            } else if (value.length() == 3 && value.charAt(0) == '%') {
+                if (match.group("keyQuote") != null) {
+                    valueEnd = encodedQuotedEnd(text, valueStart, value);
+                    masked = valueEnd >= valueStart + 6 && text.regionMatches(valueEnd - 3, value, 0, 3)
+                            ? value + MASK + value : value + MASK;
+                } else {
+                    masked = MASK;
+                    valueEnd = unquotedEnd(text, valueStart, nextKey);
+                }
             } else if (value.charAt(0) == '"' || value.charAt(0) == '\'') {
                 char quote = value.charAt(0);
                 boolean closed = value.length() > 1 && value.charAt(value.length() - 1) == quote
                         && !escaped(value, value.length() - 1);
-                masked = closed ? quote + MASK + quote : quote + MASK;
+                if (!closed || endsAValue(text, valueEnd, nextKey, json, json)) {
+                    masked = closed ? quote + MASK + quote : quote + MASK;
+                } else {
+                    masked = MASK;
+                    valueEnd = unquotedEnd(text, valueEnd, nextKey);
+                }
             } else if (value.charAt(0) == '[' || value.charAt(0) == '{') {
                 masked = MASK;
                 valueEnd = structureEnd(text, valueStart);
+                if (!endsAValue(text, valueEnd, nextKey, json, json)) {
+                    // The rest goes on after the structure, which is not walked again: a text costs its length.
+                    valueEnd = unquotedEnd(text, valueEnd, nextKey);
+                }
             } else {
                 masked = MASK;
                 valueEnd = unquotedEnd(text, valueStart, nextKey);
@@ -261,21 +315,125 @@ public final class PersonalDataMask {
         return text.length();
     }
 
-    /* The end of an unquoted value: the end of the line, a delimiter, or the white space before the next key. */
+    /*
+     * The end of a value in URL-encoded quotes, at start: after the same quote, when it is not escaped by an encoded
+     * backslash (%5C) and a delimiter follows it (the end, a white space, '&', or an encoded ',' '}' ']'); a quote
+     * followed by anything else is part of the value. Without such a quote, the value runs to the end of the line: a
+     * raw space or '&' inside it does not end it either.
+     */
+    private static int encodedQuotedEnd(String text, int start, String quote) {
+        int i = start + 3;
+        while (i < text.length()) {
+            char character = text.charAt(i);
+            if (character == '\r' || character == '\n') {
+                return i;
+            }
+            if (text.regionMatches(true, i, "%5C", 0, 3)) {
+                i += i + 3 < text.length() && text.charAt(i + 3) == '%' ? 6 : 4;
+                continue;
+            }
+            if (text.regionMatches(true, i, quote, 0, 3)) {
+                int after = i + 3;
+                if (after >= text.length() || Character.isWhitespace(text.charAt(after)) || text.charAt(after) == '&'
+                        || text.regionMatches(true, after, "%2C", 0, 3) || text.regionMatches(true, after, "%7D", 0, 3)
+                        || text.regionMatches(true, after, "%5D", 0, 3)) {
+                    return after;
+                }
+                i = after;
+                continue;
+            }
+            i++;
+        }
+        return text.length();
+    }
+
+    /* The end of an unquoted value that starts at start: the rule of the table above SECRET_BY_KEY. */
     private static int unquotedEnd(String text, int start, Matcher nextKey) {
-        int end = start + 1;
+        int end = start;
         while (end < text.length()) {
             char character = text.charAt(end);
-            if ("\r\n\"'&,}]".indexOf(character) >= 0) {
+            if (character == '\r' || character == '\n') {
                 break;
             }
-            if (Character.isWhitespace(character) && end + 1 < text.length()
-                    && nextKey.region(end + 1, Math.min(text.length(), end + 1 + NEXT_KEY_SPAN)).lookingAt()) {
+            if ((character == '&' || Character.isWhitespace(character)) && keyAt(text, end + 1, nextKey)) {
                 break;
+            }
+            if (isClosingDelimiter(character)) {
+                int runEnd = end;
+                while (runEnd < text.length() && isClosingDelimiter(text.charAt(runEnd))) {
+                    runEnd++;
+                }
+                if (endsAValue(text, runEnd, nextKey, false, true)) {
+                    end = text.charAt(runEnd - 1) == ',' ? runEnd - 1 : runEnd;
+                    break;
+                }
+                end = runEnd;
+                continue;
             }
             end++;
         }
-        while (end > start + 1 && Character.isWhitespace(text.charAt(end - 1))) {
+        while (end > start && Character.isWhitespace(text.charAt(end - 1))) {
+            end--;
+        }
+        return end;
+    }
+
+    /*
+     * Whether what comes at index ends a value: the end of the text or of the line; a white space followed, after at
+     * most 8 spaces or tabs, by a key, the end of the text or of the line; or '&' followed by a key. With runs, first
+     * a run of ',' '}' ']'. In JSON (the key was quoted too) the closing quote is reliable: any white space after it
+     * ends the value, and so does a run followed by the next key, "x" or \"x\".
+     * A quoted value or a structure after an unquoted key ends only without a run: its quote or bracket may be part of
+     * the password, and a '}' or ']' after it the end of that password.
+     */
+    private static boolean endsAValue(String text, int index, Matcher nextKey, boolean json, boolean runs) {
+        int i = index;
+        boolean run = false;
+        while (runs && i < text.length() && isClosingDelimiter(text.charAt(i))) {
+            i++;
+            run = true;
+        }
+        if (i == text.length() || text.charAt(i) == '\r' || text.charAt(i) == '\n') {
+            return true;
+        }
+        char next = text.charAt(i);
+        if (Character.isWhitespace(next)) {
+            return json || keyOrLineEndAfterSpaces(text, i, nextKey);
+        }
+        if (next == '&') {
+            return keyAt(text, i + 1, nextKey);
+        }
+        return json && run && (next == '"' || next == '\\' && i + 1 < text.length() && text.charAt(i + 1) == '"');
+    }
+
+    /* Whether, after at most 8 spaces or tabs from index, comes a key, the end of the text or of the line. */
+    private static boolean keyOrLineEndAfterSpaces(String text, int index, Matcher nextKey) {
+        int i = index;
+        while (i < text.length() && i - index < 8 && (text.charAt(i) == ' ' || text.charAt(i) == '\t')) {
+            i++;
+        }
+        return i == text.length() || text.charAt(i) == '\r' || text.charAt(i) == '\n' || keyAt(text, i, nextKey);
+    }
+
+    private static boolean keyAt(String text, int index, Matcher nextKey) {
+        return index < text.length()
+                && nextKey.region(index, Math.min(text.length(), index + NEXT_KEY_SPAN)).lookingAt();
+    }
+
+    /*
+     * Whether the secret word is "cookie": with the match starting at the word, also a longer key that ends in it,
+     * such as Set-Cookie, X-Cookie, headers.Cookie or OpenTelemetry's http.request.header.cookie.
+     */
+    private static boolean isCookie(String key) {
+        return key.regionMatches(true, 0, "cookie", 0, 6);
+    }
+
+    private static int lineEnd(String text, int start) {
+        int end = start;
+        while (end < text.length() && text.charAt(end) != '\r' && text.charAt(end) != '\n') {
+            end++;
+        }
+        while (end > start && Character.isWhitespace(text.charAt(end - 1))) {
             end--;
         }
         return end;
@@ -283,8 +441,8 @@ public final class PersonalDataMask {
 
     /*
      * E-mail addresses, also with a URL-encoded '@' (%40). Not a pattern: a pattern that starts once per run of
-     * local-part characters misses an address right after another one, or one with "%40" inside its local part
-     * (review EUD-379 round 4, B9), and one that starts anywhere reads the run again at every start.
+     * local-part characters misses an address right after another one, or one with "%40" inside its local
+     * part, and one that starts anywhere reads the run again at every start.
      * One pass finds each '@' or "%40"; the local part is the run of local-part characters before it, back to the
      * end of the previous address (a "%2C" or "%0A" between two addresses goes with the second one); the domain is
      * read forward, at most 11 labels, and ends at its last top-level domain of at least two letters. Each '@' costs
@@ -372,6 +530,10 @@ public final class PersonalDataMask {
             labelStart = labelEnd + 1;
         }
         return end;
+    }
+
+    private static boolean isClosingDelimiter(char character) {
+        return character == ',' || character == '}' || character == ']';
     }
 
     private static String replace(Pattern pattern, String text, Function<Matcher, String> replacement) {

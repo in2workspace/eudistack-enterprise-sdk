@@ -140,7 +140,7 @@ class WebTenancyAutoConfigurationTest {
     }
 
     // EC-03: only the SDK's wrappers count; a routing DataSource whose default target is tenant-aware is wrapped,
-    // or its other targets would run without SET LOCAL (review EUD-379 W4).
+    // or its other targets would run without SET LOCAL.
     @Test
     void autoConfiguration_routingDataSourceWithATenantAwareDefault_isWrapped() throws Exception {
         // Arrange
