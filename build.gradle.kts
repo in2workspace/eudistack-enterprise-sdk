@@ -5,6 +5,30 @@ group = "com.eudistack"
 plugins {
     // CycloneDX SBOM of every module, for the release and for the license gate (conv-seguridad.md, SEC-29).
     id("org.cyclonedx.bom") version "2.2.0"
+    // SonarCloud analysis from the CI, with the coverage of every module (same version as the issuer).
+    id("org.sonarqube") version "7.2.2.6593"
+}
+
+sonar {
+    properties {
+        property("sonar.projectKey", "in2workspace_eudistack-enterprise-sdk")
+        property("sonar.organization", "in2workspace")
+        property("sonar.host.url", "https://sonarcloud.io")
+    }
+}
+
+// Each module reports its own coverage: unit and integration tests together (jacocoTestReport, build-logic).
+subprojects {
+    plugins.withId("jacoco") {
+        sonar {
+            properties {
+                property(
+                    "sonar.coverage.jacoco.xmlReportPaths",
+                    layout.buildDirectory.file("reports/jacoco/test/jacocoTestReport.xml").get().asFile.path,
+                )
+            }
+        }
+    }
 }
 
 // Versions fixed with a lock file per module, and an empty one for the root, which has no configurations (SEC-29).
