@@ -32,7 +32,7 @@ jobs:
           java-version: "25"
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       # Docker is available on ubuntu-latest for the Testcontainers integration tests.
       # build runs check (unit and integration tests) and jacocoTestReport writes the JaCoCo XML report of every module, which the
