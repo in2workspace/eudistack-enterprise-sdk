@@ -6,7 +6,7 @@ plugins {
     // CycloneDX SBOM of every module, for the release and for the license gate (conv-seguridad.md, SEC-29).
     id("org.cyclonedx.bom") version "2.2.0"
     // SonarCloud analysis from the CI, with the coverage of every module (same version as the issuer).
-    id("org.sonarqube") version "7.2.2.6593"
+    id("org.sonarqube") version "7.6.0.18749"
 }
 
 sonar {
